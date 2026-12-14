@@ -309,7 +309,7 @@ static __attribute__((noinline)) int32_t setting_get_flash(uint8_t id)
 	case UI_SET_SIGNAL_REPORT:
 		return !(SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_NO_SIGNAL_REPORT);
 	case UI_SET_ZONE_STYLE:
-		return ui_zone_style_zone() != NULL ? ui_svc_zone_style(ui_zone_style_zone()) : 0;
+		return ui_zone_style_now();	// the UI's copy: no codeplug read from any task that asks
 	case UI_SET_BIG_CLOCK:
 		return (SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_CLOCK_MASK) >> SETTINGS_CAPSULE_CLOCK_SHIFT;
 	case UI_SET_CLOCK_OFFSET: {
@@ -1769,8 +1769,8 @@ static uint8_t zs_style;
 // The key of the zone named name's record (CODEPLUG_KV_NONE: none), its style, and the first free key
 static uint16_t zone_style_find(const char *name, uint8_t *style, uint16_t *free_key)
 {
-	codeplug_kv_cursor_t c;
-	uint8_t rec[1 + CODEPLUG_NAME_LEN];
+	static codeplug_kv_cursor_t c;			// static: off the calling task's stack
+	static uint8_t rec[1 + CODEPLUG_NAME_LEN];
 	uint16_t key, expect = ZS_LO, found = CODEPLUG_KV_NONE;
 	size_t n = strlen(name);
 	int len;
@@ -1804,7 +1804,8 @@ uint8_t ui_svc_zone_style(const char *name)
 static void zone_style_job(void *ctx)
 {
 	(void)ctx;
-	uint8_t old, rec[1 + CODEPLUG_NAME_LEN];
+	static uint8_t rec[1 + CODEPLUG_NAME_LEN];
+	uint8_t old;
 	uint16_t free_key, key = zone_style_find(zs_name, &old, &free_key);
 	size_t n = strlen(zs_name);
 	bool ok = true;

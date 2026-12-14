@@ -2836,6 +2836,11 @@ static bool sun_down(uint32_t hms, uint32_t dmy, int32_t lat_e7, int32_t lon_e7)
 static char zs_zone[CODEPLUG_NAME_LEN + 1];	// the zone zs_style is for ("" in the VFO)
 static bool zs_known;
 
+uint8_t ui_zone_style_now(void)
+{
+	return zs_style;
+}
+
 const char *ui_zone_style_zone(void)
 {
 	const radio_view_t *v = ui_view();

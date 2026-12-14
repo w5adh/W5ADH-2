@@ -575,5 +575,6 @@ bool ui_svc_ab_key(void);
 uint8_t ui_svc_zone_style(const char *name);
 bool ui_svc_zone_style_set(const char *name, uint8_t style);
 const char *ui_zone_style_zone(void);
+uint8_t ui_zone_style_now(void);	// the zone in use's style as the UI last read or set it
 
 #endif

@@ -225,7 +225,7 @@ index e22b688..5056274 100644
  #if CONFIG_UI_COLOR
  		ui_theme_set((uint8_t)ui_svc_setting_get(UI_SET_THEME));
 diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
-index d981fa7..61439cf 100644
+index d981fa7..13118d1 100644
 --- a/core/ui/ui_app.c
 +++ b/core/ui/ui_app.c
 @@ -67,6 +67,11 @@ static const radio_view_t *view;
@@ -311,7 +311,7 @@ index d981fa7..61439cf 100644
  				// Custom style: SK2 changes the mode (the VFO's; a stored channel has its own)
  				if (view->vfo)
  					vfo_mode_next();
-@@ -3398,6 +3421,309 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
+@@ -3398,6 +3421,315 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
  }
  #endif
  
@@ -374,6 +374,11 @@ index d981fa7..61439cf 100644
 +static uint8_t zs_style;			// 0 none, n: UI_STYLE_* n - 1
 +static bool zs_known;
 +
++uint8_t ui_zone_style_now(void)
++{
++	return zs_style;
++}
++
 +const char *ui_zone_style_zone(void)
 +{
 +	const radio_view_t *v = ui_view();
@@ -434,6 +439,7 @@ index d981fa7..61439cf 100644
 +#else
 +uint8_t ui_style_effective(void) { return 0; }
 +const char *ui_zone_style_zone(void) { return NULL; }
++uint8_t ui_zone_style_now(void) { return 0; }
 +#endif
 +
 +// ======================= Capsule: big clock =======================
@@ -621,7 +627,7 @@ index d981fa7..61439cf 100644
  bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  {
  	static uint32_t serial_seen;
-@@ -3420,6 +3746,8 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+@@ -3420,6 +3752,8 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  #endif
  	ui_svc_poll();
  	ui_svc_keys_poll();
@@ -630,7 +636,7 @@ index d981fa7..61439cf 100644
  #if CONFIG_ZONE_EDIT
  	ui_svc_zone_poll();
  #endif
-@@ -3674,6 +4002,10 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+@@ -3674,6 +4008,10 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  			if ((ui_svc_features() & UI_FEAT_GPS) && ui_svc_setting_get(UI_SET_GPS) != 0)
  				ui_st.gps_status = ui_svc_position(&pos) && pos.fix ? UI_GPS_FIX : UI_GPS_SEARCHING;
  		}
@@ -1272,7 +1278,7 @@ index 38086d4..0b843b4 100644
  bool ui_style_available(void);
  void ui_visual_style_set(uint8_t style);
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 5cb4d6b..7f0fb6f 100644
+index 5cb4d6b..98a5c7c 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
 @@ -513,6 +513,11 @@ typedef enum {
@@ -1287,7 +1293,7 @@ index 5cb4d6b..7f0fb6f 100644
  	UI_SET_COUNT
  } ui_setting_t;
  
-@@ -610,5 +615,11 @@ void ui_svc_keys_poll(void);
+@@ -610,5 +615,12 @@ void ui_svc_keys_poll(void);
  uint8_t ui_svc_home_key(uint8_t action, uint8_t gesture, bool home);
  // Settings > Keys: value may go in the setting id's slot (a home key's role can't hold Monitor or Tone burst)
  bool ui_svc_key_offered(uint8_t id, int32_t value);
@@ -1297,10 +1303,11 @@ index 5cb4d6b..7f0fb6f 100644
 +uint8_t ui_svc_zone_style(const char *name);
 +bool ui_svc_zone_style_set(const char *name, uint8_t style);
 +const char *ui_zone_style_zone(void);
++uint8_t ui_zone_style_now(void);	// the zone in use's style as the UI last read or set it
  
  #endif
 diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
-index 2db1d81..a404974 100644
+index 2db1d81..a8de289 100644
 --- a/core/ui/ui_svc_storage.c
 +++ b/core/ui/ui_svc_storage.c
 @@ -324,7 +324,21 @@ int32_t ui_svc_setting_get(uint8_t id)
@@ -1315,7 +1322,7 @@ index 2db1d81..a404974 100644
 +		settings_read(&st);
 +		return !(st.capsule_flags & SETTINGS_CAPSULE_NO_SIGNAL_REPORT);
 +	case UI_SET_ZONE_STYLE:
-+		return ui_zone_style_zone() != NULL ? ui_svc_zone_style(ui_zone_style_zone()) : 0;
++		return ui_zone_style_now();	// the UI's copy: no codeplug read from any task that asks
 +	case UI_SET_BIG_CLOCK:
 +		settings_read(&st);
 +		return (st.capsule_flags & SETTINGS_CAPSULE_CLOCK_MASK) >> SETTINGS_CAPSULE_CLOCK_SHIFT;
@@ -1364,7 +1371,7 @@ index 2db1d81..a404974 100644
  	case UI_SET_SCAN_CHANNEL_NUMBER:
  		st = settings_begin();
  		st->home_flags = (uint8_t)(value != 0 ? st->home_flags & ~SETTINGS_HOME_NO_SCAN_NUMBER :
-@@ -2138,3 +2177,80 @@ static bool key_set(uint8_t id, int32_t value)
+@@ -2138,3 +2177,81 @@ static bool key_set(uint8_t id, int32_t value)
  	return true;
  }
  #endif
@@ -1380,8 +1387,8 @@ index 2db1d81..a404974 100644
 +// The key of the zone named name's record (CODEPLUG_KV_NONE: none), its style, and the first free key
 +static uint16_t zone_style_find(const char *name, uint8_t *style, uint16_t *free_key)
 +{
-+	codeplug_kv_cursor_t c;
-+	uint8_t rec[1 + CODEPLUG_NAME_LEN];
++	static codeplug_kv_cursor_t c;			// static: off the calling task's stack
++	static uint8_t rec[1 + CODEPLUG_NAME_LEN];
 +	uint16_t key, expect = ZS_LO, found = CODEPLUG_KV_NONE;
 +	size_t n = strlen(name);
 +	int len;
@@ -1415,7 +1422,8 @@ index 2db1d81..a404974 100644
 +static void zone_style_job(void *ctx)
 +{
 +	(void)ctx;
-+	uint8_t old, rec[1 + CODEPLUG_NAME_LEN];
++	static uint8_t rec[1 + CODEPLUG_NAME_LEN];
++	uint8_t old;
 +	uint16_t free_key, key = zone_style_find(zs_name, &old, &free_key);
 +	size_t n = strlen(zs_name);
 +	bool ok = true;
