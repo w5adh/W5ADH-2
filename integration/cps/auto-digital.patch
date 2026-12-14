@@ -1,8 +1,0 @@
---- a/static/js/codeplug/modes.js
-+++ b/static/js/codeplug/modes.js
-@@ -20,4 +20,5 @@
- // id, the C token, the short name the radio shows, the feature that runs it, its module
- export const KINDS = [
-+	{ id: 11, token: "AUTO", short: "AUTO", feature: "AUTO_DIGITAL", module: { ...amKind, id: 11, feature: "AUTO_DIGITAL" } },
- 	{ id: 1, token: "DMR_TRUNK", short: "T3", feature: "DMR_TRUNK", module: t3Kind },
- 	{ id: 2, token: "P25", short: "P25", feature: "P25", module: p25Kind },
