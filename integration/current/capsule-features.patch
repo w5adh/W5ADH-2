@@ -114,7 +114,7 @@ index 8075d25..7ab7cd8 100644
  // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field
  // allows 16 pages (3776 bytes)
 diff --git a/core/ui/custom_ui.inc b/core/ui/custom_ui.inc
-index edd7495..f94e1da 100644
+index edd7495..51e3809 100644
 --- a/core/ui/custom_ui.inc
 +++ b/core/ui/custom_ui.inc
 @@ -241,11 +241,21 @@ static void cu_bubble_sel(int x, int y, int w, int h, int r, color_t bg)
@@ -207,7 +207,27 @@ index edd7495..f94e1da 100644
  }
  
  // The rows under the main bubble: the last calls heard, newest first. Where the radio keeps no list (an air mode) the
-@@ -860,9 +876,164 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
+@@ -813,6 +829,19 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
+ 		}
+ 		return;
+ 	}
++#if CONFIG_MDC1200
++	// An MDC-1200 channel keeps the last unit ID heard on it: "ID 0644   2m AGO"
++	if (mdc_channel(v) && v->mdc.last_ms != 0 && (int32_t)(s->now_ms - v->mdc.last_ms) >= 0) {
++		sb_init(&b, who, sizeof who);
++		sb_str(&b, CU_ES("LAST ID ", "\xDALTIMO ID "));
++		sb_mdc_id(&b, v->mdc.last_source);
++		cu_age(age, sizeof age, s->now_ms - v->mdc.last_ms, true);
++		int cy = y + rowh / 2;
++		cu_text(f, w - 6, cy, age, hc, CU_RIGHT, w / 3);
++		cu_text(f, 6, cy, who, hc, CU_LEFT, w - 12 - cu_tw(f, age) - 8);
++		return;
++	}
++#endif
+ #if CONFIG_UI_KAWAII && (CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_M17 || CONFIG_DSTAR)
+ 	int idx = classic_air_index(v);
+ 	if (idx >= 0) {
+@@ -860,9 +889,164 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
  
  // The entry points are not inlined: merged into ui_draw_home, ui_draw_list and ui_draw_quick they grew those frames
  // and the UI task's stack check (tools/stack_check.py) came out 32 bytes over
@@ -372,7 +392,22 @@ index edd7495..f94e1da 100644
  #if CONFIG_DUAL_WATCH
  	if (s->dual.on)
  		return false;	// the stock Home hands dual watch to ui_draw_home_dual, which this style also draws
-@@ -1028,7 +1199,7 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -942,6 +1126,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+ 			}
+ 		}
+ 		rx = receiving;
++#if CONFIG_MDC1200
++		// An MDC-1200 channel: the caller's unit ID, once its burst is heard, large as a digital caller is
++		if (rx && mdc_channel(v) && v->mdc.source != 0) {
++			sb_init(&b, call, sizeof call);
++			sb_str(&b, "ID ");
++			sb_mdc_id(&b, v->mdc.source);
++		}
++#endif
+ 	}
+ 	(void)caller;
+ 
+@@ -1028,7 +1220,7 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  			 receiving ? cu_rssi_segments(v->rssi_dbm, true) : 0, CU_RXC, CU_DIM);
  	}
  	cu_heard(v, s, heard_y, heard_rows);
@@ -381,7 +416,7 @@ index edd7495..f94e1da 100644
  	ui_draw_banner(s);
  	return true;
  }
-@@ -1106,7 +1277,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+@@ -1106,7 +1298,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
  	tt[0] = 0;
  	if (title != NULL)
  		cu_upper(tt, sizeof tt, title);
@@ -390,7 +425,7 @@ index edd7495..f94e1da 100644
  	int cy = h - CU_BAR_H - CU_STRIP_Y + CU_BAR_H / 2;
  	if (first > 0)
  		for (int k = 0; k < 7; k++)
-@@ -1160,7 +1331,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
+@@ -1160,7 +1352,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
  		cu_upper(vup, sizeof vup, shown);
  		cu_text_px(40, x + tw / 2, y + th - th * 2 / 5, vup, fg, CU_CENTER, tw - 2);
  	}
