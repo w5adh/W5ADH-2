@@ -474,6 +474,9 @@ typedef enum {
 	// settings_t.night_style)
 	UI_SET_NIGHT_STYLE,
 	UI_SET_SIGNAL_REPORT,	// Capsule: 1 (the default) the received signal's strength shown after each call heard
+	UI_SET_ZONE_STYLE,	// Capsule: the zone in use's own Visual style, 0 none (the saved one), n: UI_STYLE_* n - 1
+	UI_SET_BIG_CLOCK,	// Capsule: Home's big clock after a minute untouched, 0 off (the default), 1 12-hour, 2 24-hour
+	UI_SET_CLOCK_OFFSET,	// Capsule: the big clock's hours from UTC, -12..14
 	UI_SET_COUNT
 } ui_setting_t;
 
@@ -565,5 +568,12 @@ bool ui_svc_key_offered(uint8_t id, int32_t value);
 // The key map in use, with Settings > Keys applied, has an A/B key on a press or a hold (without CONFIG_KEY_ASSIGN:
 // the board's key map, ui_has_action)
 bool ui_svc_ab_key(void);
+
+// Capsule zone styles, kept in the codeplug settings area by the zone's name (a renamed zone loses its style): the
+// style of the zone named name, 0 none, n UI_STYLE_* n - 1; set it (written by the storage job). ui_zone_style_zone
+// (ui_app.c): the zone in use's name for UI_SET_ZONE_STYLE, NULL in the VFO
+uint8_t ui_svc_zone_style(const char *name);
+bool ui_svc_zone_style_set(const char *name, uint8_t style);
+const char *ui_zone_style_zone(void);
 
 #endif

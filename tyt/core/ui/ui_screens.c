@@ -5,6 +5,7 @@
 #include <string.h>
 #include "board.h"
 #include "ui_screens.h"
+#include "ui_nav.h"
 #include "fmt.h"
 #include "i18n.h"
 #include "ui_svc.h"
@@ -3020,8 +3021,122 @@ static void draw_home_large(const radio_view_t *v, const ui_state_t *s)
 	gfx_text(f, 0, y, fit, v->state == RS_TX ? ui_col.tx : v->state == RS_RX ? ui_col.rx : ui_col.fg);
 }
 
+// ======================= Capsule big clock =======================
+// Home a minute untouched (ui_big_clock, Settings > Display > Big clock): the GPS time moved by Clock offset in the
+// largest face, the date, the last call in the Logbook; the channel in the hint row
+
+// The local time and date from the GPS: t "6:35" (12-hour, ampm "AM") or "18:35", date "MON NOV 23"; false: no GPS
+// time yet
+static bool clock_text(char *t, size_t tn, char *ampm, size_t an, char *date, size_t dn)
+{
+	static const char *const days[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
+	static const char *const months[] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT",
+		"NOV", "DEC" };
+	static const uint8_t mdays[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+	static const uint8_t tk[] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+	ui_position_t pos;
+	ampm[0] = 0;
+	if (!ui_svc_position(&pos) || !pos.fix || pos.utc_hms == 0xFFFFFFFFu || pos.utc_date == 0u)
+		return false;
+	int hh = (int)(pos.utc_hms / 10000u) + (int)ui_svc_setting_get(UI_SET_CLOCK_OFFSET);
+	int mm = (int)(pos.utc_hms / 100u % 100u);
+	int d = (int)(pos.utc_date / 10000u), m = (int)(pos.utc_date / 100u % 100u), y = 2000 + (int)(pos.utc_date % 100u);
+	if (m < 1 || m > 12)
+		m = 1;
+	int dim = mdays[m - 1] + (m == 2 && y % 4 == 0);
+	if (hh < 0) {
+		hh += 24;
+		if (--d < 1) {
+			if (--m < 1) { m = 12; y--; }
+			d = mdays[m - 1] + (m == 2 && y % 4 == 0);
+		}
+	} else if (hh >= 24) {
+		hh -= 24;
+		if (++d > dim) { d = 1; if (++m > 12) { m = 1; y++; } }
+	}
+	int yy = m < 3 ? y - 1 : y;
+	int wd = (yy + yy / 4 - yy / 100 + yy / 400 + tk[m - 1] + d) % 7;	// the day of the week (Sakamoto)
+	sbuf_t b;
+	sb_init(&b, t, tn);
+	if (ui_svc_setting_get(UI_SET_BIG_CLOCK) == 1) {
+		str_copy(ampm, an, hh < 12 ? "AM" : "PM");
+		hh %= 12;
+		sb_u32(&b, (uint32_t)(hh == 0 ? 12 : hh), 1);
+	} else {
+		sb_u32(&b, (uint32_t)hh, 2);
+	}
+	sb_chr(&b, ':');
+	sb_u32(&b, (uint32_t)mm, 2);
+	sb_init(&b, date, dn);
+	sb_str(&b, days[wd]);
+	sb_chr(&b, ' ');
+	sb_str(&b, months[m - 1]);
+	sb_chr(&b, ' ');
+	sb_u32(&b, (uint32_t)d, 1);
+	return true;
+}
+
+static void draw_big_clock(const radio_view_t *v, const ui_state_t *s)
+{
+	static char t[12], ampm[4], date[24], last[40], ch[CODEPLUG_NAME_LEN + 1];
+	const ui_layout_t *L = &ui_layout;
+	const font_t *big = font_largest != NULL ? font_largest : L->large, *f = L->small;
+	int w = gfx_width();
+	gfx_clear(ui_col.bg);
+	ui_draw_top(v, s, NULL, NULL);
+	if (!clock_text(t, sizeof t, ampm, sizeof ampm, date, sizeof date)) {
+		str_copy(t, sizeof t, "--:--");
+		str_copy(date, sizeof date, "WAITING FOR GPS TIME");
+	}
+	int top = L->zone_y >= 0 ? L->zone_y : L->channel_y;
+	int bh = big->h + f->h + 12, dx = 0;
+	color_t fg = ui_col.fg;
+#if CONFIG_THEME_BUBBLE
+	if (ui_bubble()) {
+		bubble_begin(top, bh);	// draws 4 pixels in from here on
+		top += 2;
+		dx = 4;
+		fg = ui_col.fg;
+	}
+#endif
+	top -= dx;
+	int tw = gfx_text_width(big, t), aw = ampm[0] ? gfx_text_width(f, ampm) + 3 : 0;
+	int x = (w - tw - aw) / 2 - dx;
+	gfx_text(big, x, top + 2, t, fg);
+	if (ampm[0])
+		gfx_text(f, x + tw + 3, top + 2 + big->h - f->h, ampm, fg);
+	gfx_text(f, (w - gfx_text_width(f, date)) / 2 - dx, top + 4 + big->h, date, fg);
+#if CONFIG_THEME_BUBBLE
+	if (ui_bubble())
+		bubble_end();
+#endif
+	// The last call heard, under it
+	int y = (L->zone_y >= 0 ? L->zone_y : L->channel_y) + bh + 4;
+	const ui_logbook_t *e = ui_logbook_get(0);
+	sbuf_t b;
+	sb_init(&b, last, sizeof last);
+	if (e != NULL) {
+		sb_str(&b, e->who);
+		sb_chr(&b, ' ');
+		sb_age(&b, s->now_ms - e->ms);
+	} else {
+		sb_str(&b, "Nothing heard yet");
+	}
+	char fit[48];
+	gfx_text_fit(f, last, w - 4, fit, sizeof fit);
+	if (y + f->h <= L->hint_y)
+		gfx_text(f, (w - gfx_text_width(f, fit)) / 2, y, fit, ui_col.dim);
+	str_copy(ch, sizeof ch, v->vfo ? "VFO" : v->ch.name);
+	ui_draw_banner(s);
+	ui_draw_bottom(s, s->toast != NULL ? s->toast : ch);
+}
+
 void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 {
+	if (ui_big_clock()) {
+		draw_big_clock(v, s);
+		return;
+	}
 #if CONFIG_DUAL_WATCH
 	if (s->dual.on) {
 		ui_draw_home_dual(v, s);

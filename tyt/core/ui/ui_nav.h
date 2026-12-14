@@ -51,6 +51,7 @@ typedef enum {
 #endif
 	SCR_LOGBOOK,			// Capsule Logbook (hub 3): every digital call heard, all modes
 	SCR_LOGBOOK_ENTRY,		// one Logbook entry's details (arg: its index)
+	SCR_BUSY_TGS,			// Logbook, Busiest talkgroups: the last hour's DMR group calls by talkgroup
 #if CONFIG_ZONE_EDIT
 	SCR_FAVORITES,			// Capsule Favorites (hub 4): the channels of the zone named Favorites
 #endif

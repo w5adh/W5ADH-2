@@ -267,11 +267,14 @@ typedef struct {
 	// position (appended: an older record reads 0, off)
 	uint8_t night_style;
 	uint8_t capsule_flags;		// Capsule: SETTINGS_CAPSULE_* bits (appended: 0, the defaults)
-	uint8_t reserved12[2];
+	int8_t clock_utc_offset;	// Capsule big clock: hours from UTC (Settings > Display > Clock offset)
+	uint8_t reserved12[1];
 } settings_t;
 
 // settings_t.capsule_flags
 #define SETTINGS_CAPSULE_NO_SIGNAL_REPORT	0x01u	// no signal report toast after a call heard
+#define SETTINGS_CAPSULE_CLOCK_SHIFT	1u	// bits 1-2: the big clock, 0 off, 1 12-hour, 2 24-hour
+#define SETTINGS_CAPSULE_CLOCK_MASK	0x06u
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
 // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field

@@ -308,6 +308,14 @@ static __attribute__((noinline)) int32_t setting_get_flash(uint8_t id)
 	}
 	case UI_SET_SIGNAL_REPORT:
 		return !(SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_NO_SIGNAL_REPORT);
+	case UI_SET_ZONE_STYLE:
+		return ui_zone_style_zone() != NULL ? ui_svc_zone_style(ui_zone_style_zone()) : 0;
+	case UI_SET_BIG_CLOCK:
+		return (SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_CLOCK_MASK) >> SETTINGS_CAPSULE_CLOCK_SHIFT;
+	case UI_SET_CLOCK_OFFSET: {
+		int8_t off = (int8_t)SETTINGS_FIELD(clock_utc_offset);
+		return off >= -12 && off <= 14 ? off : 0;
+	}
 	case UI_SET_NIGHT_STYLE: {
 		uint8_t night = SETTINGS_FIELD(night_style);
 		return CONFIG_THEME_BUBBLE && night <= UI_STYLE_COUNT ? night : 0;
@@ -514,6 +522,20 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
 	case UI_SET_STYLE:
 		st = settings_begin();
 		st->ui_style = (uint8_t)clamp16(value, 0, UI_STYLE_COUNT - 1);
+		settings_end(hal_millis());
+		return true;
+	case UI_SET_ZONE_STYLE:
+		return ui_zone_style_zone() != NULL && value >= 0 && value <= UI_STYLE_COUNT &&
+		       ui_svc_zone_style_set(ui_zone_style_zone(), (uint8_t)value);
+	case UI_SET_BIG_CLOCK:
+		st = settings_begin();
+		st->capsule_flags = (uint8_t)((st->capsule_flags & ~SETTINGS_CAPSULE_CLOCK_MASK) |
+					      ((uint8_t)(value >= 0 && value <= 2 ? value : 0) << SETTINGS_CAPSULE_CLOCK_SHIFT));
+		settings_end(hal_millis());
+		return true;
+	case UI_SET_CLOCK_OFFSET:
+		st = settings_begin();
+		st->clock_utc_offset = (int8_t)(value < -12 ? -12 : value > 14 ? 14 : value);
 		settings_end(hal_millis());
 		return true;
 	case UI_SET_SIGNAL_REPORT:
@@ -1735,3 +1757,80 @@ static bool key_set(uint8_t id, int32_t value)
 	return true;
 }
 #endif
+
+// ======================= Capsule zone styles =======================
+// A record per zone with a style (CODEPLUG_KEY_ZONE_STYLE ..+ 0xFF): the style byte, then the zone's name. Found by
+// name; a new one takes the first free key
+#define ZS_LO	CODEPLUG_KEY_ZONE_STYLE
+#define ZS_HI	(CODEPLUG_KEY_ZONE_STYLE + 0xFFu)
+static char zs_name[CODEPLUG_NAME_LEN + 1];
+static uint8_t zs_style;
+
+// The key of the zone named name's record (CODEPLUG_KV_NONE: none), its style, and the first free key
+static uint16_t zone_style_find(const char *name, uint8_t *style, uint16_t *free_key)
+{
+	codeplug_kv_cursor_t c;
+	uint8_t rec[1 + CODEPLUG_NAME_LEN];
+	uint16_t key, expect = ZS_LO, found = CODEPLUG_KV_NONE;
+	size_t n = strlen(name);
+	int len;
+	*style = 0;
+	if (free_key != NULL)
+		*free_key = CODEPLUG_KV_NONE;
+	codeplug_kv_begin(&c, ZS_LO, ZS_HI);
+	while ((len = codeplug_kv_next(&c, &key, rec, sizeof rec)) >= 0) {
+		if (free_key != NULL && *free_key == CODEPLUG_KV_NONE && key > expect)
+			*free_key = expect;
+		expect = (uint16_t)(key + 1u);
+		if (found == CODEPLUG_KV_NONE && len >= 1 && (size_t)(len - 1) == n && memcmp(rec + 1, name, n) == 0) {
+			found = key;
+			*style = rec[0];
+		}
+	}
+	if (free_key != NULL && *free_key == CODEPLUG_KV_NONE && expect <= ZS_HI)
+		*free_key = expect;
+	return found;
+}
+
+uint8_t ui_svc_zone_style(const char *name)
+{
+	uint8_t style;
+	if (name == NULL || name[0] == '\0')
+		return 0;
+	zone_style_find(name, &style, NULL);
+	return style <= UI_STYLE_COUNT ? style : 0;
+}
+
+static void zone_style_job(void *ctx)
+{
+	(void)ctx;
+	uint8_t old, rec[1 + CODEPLUG_NAME_LEN];
+	uint16_t free_key, key = zone_style_find(zs_name, &old, &free_key);
+	size_t n = strlen(zs_name);
+	bool ok = true;
+	if (zs_style == 0) {
+		if (key != CODEPLUG_KV_NONE)
+			ok = codeplug_kv_remove(key);
+	} else {
+		if (key == CODEPLUG_KV_NONE)
+			key = free_key;
+		rec[0] = zs_style;
+		memcpy(rec + 1, zs_name, n);
+		ok = key != CODEPLUG_KV_NONE && codeplug_kv_set(key, rec, (uint16_t)(1u + n));
+	}
+	if (!ok)
+		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
+}
+
+bool ui_svc_zone_style_set(const char *name, uint8_t style)
+{
+	if (name == NULL || name[0] == '\0' || job_busy())
+		return false;
+	size_t n = strlen(name);
+	if (n > CODEPLUG_NAME_LEN)
+		n = CODEPLUG_NAME_LEN;
+	memcpy(zs_name, name, n);
+	zs_name[n] = '\0';
+	zs_style = style;
+	return storage_job_post(zone_style_job, NULL);
+}

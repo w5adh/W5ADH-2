@@ -60,6 +60,9 @@ static const radio_view_t *radio_view;	// the radio's view as the last tick had 
 #endif
 static ui_frame_t stack[UI_STACK_MAX];
 static uint8_t sp;			// stack[sp] is on screen; stack[0] is Home
+static uint8_t zs_style;		// Capsule zone styles (below)
+static bool clock_on, clock_woke;	// Capsule big clock (below): on Home now; a key just put it away
+static uint32_t clock_woke_ms;
 static uint32_t toast_until, entry_last, last_refresh, now;
 #if CONFIG_VOLUME_BAR
 static uint32_t volbar_until;
@@ -2122,6 +2125,10 @@ void ui_apply_setting(uint8_t id, int32_t v)
 	case UI_SET_STRIP:
 		ui_strip_set(v != 0);
 		break;
+	case UI_SET_ZONE_STYLE:
+		zs_style = (uint8_t)v;	// what was just set: the codeplug's copy is written by the storage job
+		ui_style_set(ui_style_effective());
+		break;
 	case UI_SET_STYLE:
 	case UI_SET_NIGHT_STYLE:
 		ui_style_set(ui_style_effective());
@@ -2197,6 +2204,17 @@ void ui_app_key(const input_event_t *ev)
 #endif
 	// A programmed home key (P1, P2: board.home_keys): its function on Home, its arrow everywhere else. Home is the
 	// bottom of the stack, not while a frequency is typed there
+	// The big clock: a key brings Home back and does nothing else (its release too); PTT goes on to talk
+	if ((clock_on || (clock_woke && now - clock_woke_ms < 600u)) && ev->action != ACT_PTT) {
+		if (clock_on) {
+			clock_on = false;
+			clock_woke = true;
+			clock_woke_ms = now;
+			dirty = true;
+		}
+		last_key_ms = now;
+		return;
+	}
 	input_event_t home_ev;
 	if (ev->action >= ACT_HOME_KEY_1 && ev->action <= ACT_HOME_KEY_4) {
 		home_ev = *ev;
@@ -2608,6 +2626,27 @@ void ui_app_set_view(const radio_view_t *v)
 
 // noinline: LTO inlines it into ui_task or not by how the build's partitions fall, and inlined, its frame (the
 // events' banner text and buffers) sits under every key path as well
+// ======================= Capsule: big clock =======================
+// With Settings > Display > Big clock on, Home a minute after the last key press (nothing heard or sent, no menu
+// open) turns into a large clock: the GPS time moved by Clock offset, the date, the last call in the Logbook. A key
+// press brings Home back and does nothing else; PTT, a call heard or a scan does too, and goes on as usual
+#define BIG_CLOCK_MS	60000u
+
+bool ui_big_clock(void) { return clock_on; }
+
+static void clock_tick(const radio_view_t *v)
+{
+	bool quiet = v->state == RS_IDLE && sp == 0 && !ui_st.scanning && !ui_st.entry && ui_st.toast == NULL &&
+		     ui_svc_setting_get(UI_SET_BIG_CLOCK) != 0;
+	if (clock_on && !quiet) {
+		clock_on = false;
+		dirty = true;
+	} else if (!clock_on && quiet && lock_armed && now - last_key_ms >= BIG_CLOCK_MS) {
+		clock_on = true;
+		dirty = true;
+	}
+}
+
 // ======================= Capsule: signal report and Logbook =======================
 // After a call heard (squelch open at least 1.5 s), the hint row shows how strong it came in for a few seconds: the
 // S-unit and the average in dBm (Settings > Display > Signal report turns it off). A digital call with a caller goes
@@ -2792,11 +2831,44 @@ static bool sun_down(uint32_t hms, uint32_t dmy, int32_t lat_e7, int32_t lon_e7)
 }
 #endif
 
+// Capsule zone styles: the zone in use's own Visual style (Settings > Display > Zone style), read from the codeplug
+// settings area when the zone changes; under Auto Night Style's at night
+static char zs_zone[CODEPLUG_NAME_LEN + 1];	// the zone zs_style is for ("" in the VFO)
+static bool zs_known;
+
+const char *ui_zone_style_zone(void)
+{
+	const radio_view_t *v = ui_view();
+	return v->vfo || v->zone_name[0] == '\0' ? NULL : v->zone_name;
+}
+
+// Has the zone in use changed since zs_style was read? Reads the new zone's style
+static bool zone_style_check(void)
+{
+	const char *z = ui_zone_style_zone();
+	if (z == NULL)
+		z = "";
+	if (zs_known && strcmp(z, zs_zone) == 0)
+		return false;
+	str_copy(zs_zone, sizeof zs_zone, z);
+	uint8_t was = zs_style;
+	zs_style = z[0] != '\0' ? ui_svc_zone_style(z) : 0;
+	bool first = !zs_known;
+	zs_known = true;
+	return first || zs_style != was;
+}
+
 uint8_t ui_style_effective(void)
 {
 	int32_t style = ui_svc_setting_get(UI_SET_STYLE), night = ui_svc_setting_get(UI_SET_NIGHT_STYLE);
-	if (style != UI_STYLE_STANDARD && night > 0 && night <= UI_STYLE_COUNT && night_now == 1)
+	if (!zs_known)
+		zone_style_check();
+	if (style == UI_STYLE_STANDARD)
+		return (uint8_t)style;	// Standard keeps its own look all day and in every zone
+	if (night > 0 && night <= UI_STYLE_COUNT && night_now == 1)
 		style = night - 1;
+	else if (zs_style > 0 && zs_style <= UI_STYLE_COUNT)
+		style = zs_style - 1;
 	return (uint8_t)style;
 }
 
@@ -2820,6 +2892,13 @@ static void night_tick(uint32_t t)
 		ui_style_set(ui_style_effective());
 }
 #endif
+
+// Each tick: a new zone may bring its own style
+static void zone_style_tick(void)
+{
+	if (zone_style_check())
+		ui_style_set(ui_style_effective());
+}
 
 __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
 {
@@ -3001,7 +3080,9 @@ __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_m
 #endif
 #if CONFIG_THEME_BUBBLE
 	night_tick(now);
+	zone_style_tick();
 #endif
+	clock_tick(v);
 	bool scanning = v->scan != 0 && v->scan != 3;	// 3: dual watch, which Home shows on its own (ui_dual.c)
 #if CONFIG_DUAL_WATCH
 	if (ui_dual_tick(v, now_ms))

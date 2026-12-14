@@ -1224,7 +1224,9 @@ static const ui_recent_t *log_as_recent(uint16_t i)
 	return &log_recent;
 }
 
-static uint16_t log_count(void) { return ui_logbook_count(); }
+// Row 0 is Busiest talkgroups once anything is in the Logbook; the entries follow
+#define LOG_ROW(i)	((uint16_t)((i) - 1u))
+static uint16_t log_count(void) { return ui_logbook_count() != 0 ? (uint16_t)(ui_logbook_count() + 1u) : 0; }
 
 // "14:32Z" from hhmmss
 static void sb_utc_hm(sbuf_t *b, uint32_t hms)
@@ -1237,7 +1239,11 @@ static void sb_utc_hm(sbuf_t *b, uint32_t hms)
 
 static void log_item(uint16_t i, ui_item_t *it)
 {
-	const ui_logbook_t *e = ui_logbook_get((uint8_t)i);
+	if (i == 0) {
+		str_copy(it->label, sizeof it->label, TR(BUSY_TITLE, "Busiest talkgroups"));
+		return;
+	}
+	const ui_logbook_t *e = ui_logbook_get((uint8_t)LOG_ROW(i));
 	if (e == NULL)
 		return;
 	str_copy(it->label, sizeof it->label, e->who);
@@ -1253,10 +1259,11 @@ static void log_item(uint16_t i, ui_item_t *it)
 static void log_select(uint16_t i, bool hold)
 {
 	(void)hold;
-	ui_push(SCR_LOGBOOK_ENTRY, i);
+	ui_push(i == 0 ? SCR_BUSY_TGS : SCR_LOGBOOK_ENTRY, i == 0 ? 0 : LOG_ROW(i));
 }
 
-static bool log_target(uint16_t i, ui_target_t *t)
+// i: the entry's index in the Logbook
+static bool log_entry_as_target(uint16_t i, ui_target_t *t)
 {
 	const ui_recent_t *r = log_as_recent(i);
 	if (r == NULL)
@@ -1270,9 +1277,16 @@ static bool log_target(uint16_t i, ui_target_t *t)
 	return true;
 }
 
+static bool log_target(uint16_t i, ui_target_t *t)
+{
+	return i != 0 && log_entry_as_target(LOG_ROW(i), t);
+}
+
 static void log_context(uint16_t i)
 {
-	const ui_recent_t *r = log_as_recent(i);
+	if (i == 0)
+		return;
+	const ui_recent_t *r = log_as_recent(LOG_ROW(i));
 	ui_target_t t;
 	if (r != NULL) {
 		ui_recent_target(r, &t);
@@ -1349,13 +1363,99 @@ static void log_entry_item(uint16_t i, ui_item_t *it)
 static bool log_entry_target(uint16_t i, ui_target_t *t)
 {
 	(void)i;
-	return log_target(ui_frame()->arg, t);
+	return log_entry_as_target(ui_frame()->arg, t);
 }
 
 static const ui_scr_def_t logbook_entry_screen = {
 	.name = "logbook-entry", .flags = SF_LIST | SF_FIELD, .prefix = TRN(TITLE_LOGBOOK, "Logbook"),
 	.hint = TRN(HINT_BACK, "Back"),
 	.count = log_entry_count, .item = log_entry_item, .target = log_entry_target,
+};
+
+// Busiest talkgroups: the Logbook's DMR group calls of the last hour by talkgroup, the most talk time first. OK or
+// PTT talks on the talkgroup
+#define BUSY_MAX	10
+#define BUSY_WINDOW_MS	3600000u
+static struct { uint32_t tg; uint16_t calls, secs; } busy[BUSY_MAX];
+static uint8_t busy_n;
+
+static uint16_t busy_count(void)
+{
+	busy_n = 0;
+	for (uint8_t i = 0; i < ui_logbook_count(); i++) {
+		const ui_logbook_t *e = ui_logbook_get(i);
+		if (e->mode != RADIO_MODE_DMR || !e->group || e->dst == 0 || ui_st.now_ms - e->ms > BUSY_WINDOW_MS)
+			continue;
+		uint8_t k = 0;
+		while (k < busy_n && busy[k].tg != e->dst)
+			k++;
+		if (k == busy_n) {
+			if (busy_n == BUSY_MAX)
+				continue;
+			busy[k].tg = e->dst;
+			busy[k].calls = 0;
+			busy[k].secs = 0;
+			busy_n++;
+		}
+		busy[k].calls++;
+		busy[k].secs = (uint16_t)(busy[k].secs + (e->secs != 0 ? e->secs : 1u));
+	}
+	for (uint8_t a = 1; a < busy_n; a++)	// most talk time first (a few rows: insertion sort)
+		for (uint8_t b = a; b > 0 && busy[b].secs > busy[b - 1u].secs; b--) {
+			__typeof__(busy[0]) t = busy[b];
+			busy[b] = busy[b - 1u];
+			busy[b - 1u] = t;
+		}
+	return busy_n;
+}
+
+static void busy_item(uint16_t i, ui_item_t *it)
+{
+	static contact_t c;
+	if (i >= busy_n)
+		return;
+	sbuf_t b;
+	sb_init(&b, it->label, sizeof it->label);
+	if (codeplug_contact_find(busy[i].tg, true, &c) && c.name[0] != '\0')
+		sb_str(&b, c.name);
+	else {
+		sb_str(&b, "TG ");
+		sb_u32(&b, busy[i].tg, 1);
+	}
+	sb_init(&b, it->value, sizeof it->value);
+	sb_u32(&b, busy[i].calls, 1);
+	sb_str(&b, busy[i].calls == 1 ? TR(BUSY_VALUE_CALL, " call ") : TR(BUSY_VALUE_CALLS, " calls "));
+	if (busy[i].secs >= 60u) {
+		sb_u32(&b, busy[i].secs / 60u, 1);
+		sb_str(&b, "m");
+	} else {
+		sb_u32(&b, busy[i].secs, 1);
+		sb_str(&b, "s");
+	}
+}
+
+static bool busy_target(uint16_t i, ui_target_t *t)
+{
+	if (i >= busy_n)
+		return false;
+	memset(t, 0, sizeof *t);
+	t->id = busy[i].tg;
+	t->group = true;
+	return true;
+}
+
+static void busy_select(uint16_t i, bool hold)
+{
+	ui_target_t t;
+	if (busy_target(i, &t))
+		ui_talk(&t, hold);
+}
+
+static const ui_scr_def_t busy_screen = {
+	.name = "busy-tgs", .flags = SF_LIST | SF_FIELD, .prefix = TRN(BUSY_TITLE, "Busiest talkgroups"),
+	.hint = TRN(BUSY_HINT, TEXT_ALT_OPEN "Last hour  OK talk  Back" TEXT_ALT_NEXT "OK talk  Back" TEXT_ALT_CLOSE),
+	.empty = TRN(BUSY_EMPTY, "No talkgroup calls in the last hour"),
+	.count = busy_count, .item = busy_item, .select = busy_select, .target = busy_target,
 };
 
 // ======================= Channels: VFO, the zones; a zone's channels =======================
@@ -6961,6 +7061,13 @@ static const tr_id_t n_night[] = { TRN(VALUE_OFF, "Off"), TRX(SET_VALUE_STYLE_CU
 	TRX(SET_VALUE_STYLE_GRAY, "Gray"), TRX(SET_VALUE_STYLE_GREEN, "Green"), TRX(SET_VALUE_STYLE_LIGHT_BLUE, "Light Blue"),
 	TRX(SET_VALUE_STYLE_RWB, TEXT_ALT_OPEN "Red White Blue" TEXT_ALT_NEXT "RWB" TEXT_ALT_CLOSE), TRX(SET_VALUE_STYLE_OKLAHOMA, "Oklahoma"),
 	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_REDLINE, "Redline") };
+// Capsule zone styles: Same (the Visual style), or this zone's own (UI_STYLE_* + 1, the values of v_night)
+static const tr_id_t n_zone_style[] = { TRN(SET_VALUE_ZONE_STYLE_SAME, "Same"), TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"),
+	TRX(SET_VALUE_STYLE_BUBBLE, "Tan"), TRX(SET_VALUE_STYLE_OLIVE, "Olive"), TRX(SET_VALUE_STYLE_NAVY, "Navy"),
+	TRX(SET_VALUE_STYLE_DARK, "Dark"), TRX(SET_VALUE_STYLE_PURPLE, "Purple"), TRX(SET_VALUE_STYLE_BLUE, "Blue"),
+	TRX(SET_VALUE_STYLE_GRAY, "Gray"), TRX(SET_VALUE_STYLE_GREEN, "Green"), TRX(SET_VALUE_STYLE_LIGHT_BLUE, "Light Blue"),
+	TRX(SET_VALUE_STYLE_RWB, TEXT_ALT_OPEN "Red White Blue" TEXT_ALT_NEXT "RWB" TEXT_ALT_CLOSE), TRX(SET_VALUE_STYLE_OKLAHOMA, "Oklahoma"),
+	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_REDLINE, "Redline") };
 #endif
 static const int16_t v_accent[] = { UI_ACCENT_DEFAULT, UI_ACCENT_RED, UI_ACCENT_ORANGE, UI_ACCENT_YELLOW, UI_ACCENT_TEAL,
 				     UI_ACCENT_BLUE, UI_ACCENT_PURPLE, UI_ACCENT_PINK };
@@ -7159,6 +7266,11 @@ static const int16_t v_sigout_local[] = { 0, 1, 2 };
 static const tr_id_t n_sigout_local[] = { TRN(VALUE_DEFAULT, "Default"), TRN(VALUE_OFF, "Off"), TRN(SIG_VALUE_SPEAKER, "Speaker") };
 #endif
 
+// Capsule big clock: off, or the time 12- or 24-hour
+static const int16_t v_big_clock[] = { 0, 1, 2 };
+static const tr_id_t n_big_clock[] = { TRN(VALUE_OFF, "Off"), TRN(SET_VALUE_CLOCK_12H, "12-hour"),
+	TRN(SET_VALUE_CLOCK_24H, "24-hour") };
+
 #define TOGGLE(nm, syn_, sid) { nm, syn_, ST_TOGGLE, sid, 0, { { 0, 1, 1, NULL } } }
 #define NUMBER(nm, syn_, sid, lo, hi, st, u) { nm, syn_, ST_NUMBER, sid, 0, { { lo, hi, st, u } } }
 #define LIST(nm, syn_, sid, v, nms) { nm, syn_, ST_LIST, sid, sizeof v / sizeof v[0], { .values = v, .names = nms } }
@@ -7229,7 +7341,10 @@ static const set_item_t s_display[] = {
 	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "bubble look rounded", UI_SET_STYLE, v_style, n_style),
 	LIST(TRN(SET_LABEL_NIGHT_STYLE, "Auto Night Style"), "night dark sunset evening dim", UI_SET_NIGHT_STYLE,
 		v_night, n_night),
+	LIST(TRN(SET_LABEL_ZONE_STYLE, "Zone style"), "zone color look own", UI_SET_ZONE_STYLE, v_night, n_zone_style),
 	TOGGLE(TRN(SET_LABEL_SIGNAL_REPORT, "Signal report"), "strength rssi s-meter after call", UI_SET_SIGNAL_REPORT),
+	LIST(TRN(SET_LABEL_BIG_CLOCK, "Big clock"), "clock time idle desk", UI_SET_BIG_CLOCK, v_big_clock, n_big_clock),
+	NUMBER(TRN(SET_LABEL_CLOCK_OFFSET, "Clock offset"), "time zone utc hours", UI_SET_CLOCK_OFFSET, -12, 14, 1, " h"),
 #endif
 	// Last, so the rows above keep their places; its search words are "language" in other languages, for a user who
 	// can't read the English
@@ -7951,15 +8066,19 @@ static const char *set_why_not(const set_item_t *s)
 	case UI_SET_VIBRATE:
 		return feats() & UI_FEAT_VIBRATE ? NULL :
 			TR(SET_WHY_NO_VIBRATION_MOTOR, "This radio has no vibration motor");
-	case UI_SET_THEME:
-	case UI_SET_ACCENT:
-	case UI_SET_STRIP:
+	case UI_SET_ZONE_STYLE:
+		if (ui_zone_style_zone() == NULL)
+			return TR(SET_WHY_ZONE_STYLE_VFO, "In a zone only");
+		/* fall through */
 	case UI_SET_NIGHT_STYLE:
 		if (board.display != NULL && board.display->bpp == 1)
 			return TR(SET_WHY_COLOR_SCREENS_ONLY, "Colors are for color screens");
-		// a Bubble style at night: Standard keeps its own look all day
+		// Capsule's night and zone styles are Bubble styles: Standard keeps its own look all day and in every zone
 		return ui_svc_setting_get(UI_SET_STYLE) == UI_STYLE_STANDARD ?
 			TR(SET_WHY_NIGHT_NEEDS_BUBBLE, "Pick a Bubble Visual style first") : NULL;
+	case UI_SET_THEME:
+	case UI_SET_ACCENT:
+	case UI_SET_STRIP:
 	case UI_SET_STYLE:
 		if (board.display != NULL && board.display->bpp == 1)
 			return TR(SET_WHY_COLOR_SCREENS_ONLY, "Colors are for color screens");
@@ -8675,7 +8794,7 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 #if CONFIG_ZONE_EDIT
 	[SCR_FAVORITES] = &favorites_screen,
 #endif
-	[SCR_LOGBOOK] = &logbook_screen, [SCR_LOGBOOK_ENTRY] = &logbook_entry_screen,
+	[SCR_LOGBOOK] = &logbook_screen, [SCR_LOGBOOK_ENTRY] = &logbook_entry_screen, [SCR_BUSY_TGS] = &busy_screen,
 	[SCR_TOOLS] = &tools_screen, [SCR_SETTINGS] = &settings_screen, [SCR_GROUP] = &group_screen,
 	[SCR_PICKER] = &picker_screen, [SCR_INFO] = &info_screen, [SCR_CONFIRM] = &confirm_screen,
 #if CONFIG_DMR_TRUNK

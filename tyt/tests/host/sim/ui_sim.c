@@ -756,13 +756,46 @@ bool ui_svc_codeplug_answer(uint8_t answer)
 // (ui_svc_storage.c); here they are plain values
 static int32_t sim_late[UI_SET_COUNT - UI_SET_RAM_COUNT];
 
+// Capsule zone styles: a few zones' styles by name
+static struct { char name[CODEPLUG_NAME_LEN + 1]; uint8_t style; } sim_zone_styles[8];
+
+uint8_t ui_svc_zone_style(const char *name)
+{
+	for (unsigned i = 0; name != NULL && i < 8u; i++)
+		if (sim_zone_styles[i].style != 0 && strcmp(sim_zone_styles[i].name, name) == 0)
+			return sim_zone_styles[i].style;
+	return 0;
+}
+
+bool ui_svc_zone_style_set(const char *name, uint8_t style)
+{
+	unsigned i, at = 8u;
+	for (i = 0; i < 8u; i++) {
+		if (sim_zone_styles[i].style != 0 && strcmp(sim_zone_styles[i].name, name) == 0)
+			break;
+		if (sim_zone_styles[i].style == 0 && at == 8u)
+			at = i;
+	}
+	if (i == 8u)
+		i = at;
+	if (i == 8u)
+		return false;
+	snprintf(sim_zone_styles[i].name, sizeof sim_zone_styles[i].name, "%s", name);
+	sim_zone_styles[i].style = style;
+	return true;
+}
+
 int32_t ui_svc_setting_get(uint8_t id)
 {
+	if (id == UI_SET_ZONE_STYLE)
+		return ui_zone_style_zone() != NULL ? ui_svc_zone_style(ui_zone_style_zone()) : 0;
 	return id >= UI_SET_RAM_COUNT && id < UI_SET_COUNT ? sim_late[id - UI_SET_RAM_COUNT] : ui_svc_ram_get(id);
 }
 
 bool ui_svc_setting_set(uint8_t id, int32_t value)
 {
+	if (id == UI_SET_ZONE_STYLE)
+		return ui_zone_style_zone() != NULL && ui_svc_zone_style_set(ui_zone_style_zone(), (uint8_t)value);
 	if (id < UI_SET_RAM_COUNT || id >= UI_SET_COUNT)
 		return ui_svc_ram_set(id, value);
 	if (id == UI_SET_SIG_STEP) {	// a whole step: the firmware writes one record, here its two settings
@@ -2743,6 +2776,7 @@ void ui_svc_next_aes_key(channel_t *c)
 
 void sim_reset(const sim_geom_t *g, sim_map_t map)
 {
+	memset(sim_zone_styles, 0, sizeof sim_zone_styles);
 	sim_late[UI_SET_SIGNAL_REPORT - UI_SET_RAM_COUNT] = 1;	// the firmware's default: on
 	sim_utc_hms = 123519;
 	emergency_on = false;

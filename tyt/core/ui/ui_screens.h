@@ -206,6 +206,8 @@ void ui_strip_set(bool filled);
 void ui_style_set(uint8_t style);
 // The Visual style in use: the saved one, or Auto Night Style's from sunset to sunrise (ui_app.c)
 uint8_t ui_style_effective(void);
+// Capsule big clock (ui_app.c): Home shows the clock now
+bool ui_big_clock(void);
 // True while the Bubble style draws: the screens' own Bubble shapes (Home's channel bubble, the caller's) follow it
 bool ui_bubble(void);
 // Bubble's box radius for a box h pixels high: about a third, at most 9

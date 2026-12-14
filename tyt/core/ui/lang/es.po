@@ -1878,6 +1878,11 @@ msgid "PTT talk  # more  Back"
 msgstr "PTT hablar  # más  Atrás"
 
 #: core/ui/ui_menus.c
+msgctxt "BUSY_TITLE"
+msgid "Busiest talkgroups"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "LOG_HINT"
 msgid "{OK details  PTT talk  # more|OK details  Back}"
 msgstr ""
@@ -1915,6 +1920,26 @@ msgstr ""
 #: core/ui/ui_menus.c
 msgctxt "LOG_ROW_SIGNAL"
 msgid "Signal"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUSY_VALUE_CALL"
+msgid " call "
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUSY_VALUE_CALLS"
+msgid " calls "
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUSY_HINT"
+msgid "{Last hour  OK talk  Back|OK talk  Back}"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUSY_EMPTY"
+msgid "No talkgroup calls in the last hour"
 msgstr ""
 
 #: core/ui/ui_menus.c
@@ -3738,6 +3763,11 @@ msgid "Standard"
 msgstr "Estándar"
 
 #: core/ui/ui_menus.c
+msgctxt "SET_VALUE_ZONE_STYLE_SAME"
+msgid "Same"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "VALUE_DEFAULT"
 msgid "Default"
 msgstr "Predet."
@@ -3932,6 +3962,16 @@ msgctxt "SIG_VALUE_SPEAKER_AIR"
 msgid "Speaker + air"
 msgstr "Altavoz + aire"
 
+#: core/ui/ui_menus.c
+msgctxt "SET_VALUE_CLOCK_12H"
+msgid "12-hour"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "SET_VALUE_CLOCK_24H"
+msgid "24-hour"
+msgstr ""
+
 #: core/ui/ui_menus.c core/ui/ui_screens.c
 msgctxt "TITLE_VOLUME"
 msgid "Volume"
@@ -4093,8 +4133,23 @@ msgid "Auto Night Style"
 msgstr ""
 
 #: core/ui/ui_menus.c
+msgctxt "SET_LABEL_ZONE_STYLE"
+msgid "Zone style"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "SET_LABEL_SIGNAL_REPORT"
 msgid "Signal report"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "SET_LABEL_BIG_CLOCK"
+msgid "Big clock"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "SET_LABEL_CLOCK_OFFSET"
+msgid "Clock offset"
 msgstr ""
 
 #: core/ui/ui_menus.c
@@ -4511,6 +4566,11 @@ msgstr "Un solo nivel de potencia"
 msgctxt "SET_WHY_NO_VIBRATION_MOTOR"
 msgid "This radio has no vibration motor"
 msgstr "Esta radio no tiene vibrador"
+
+#: core/ui/ui_menus.c
+msgctxt "SET_WHY_ZONE_STYLE_VFO"
+msgid "In a zone only"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "SET_WHY_COLOR_SCREENS_ONLY"
