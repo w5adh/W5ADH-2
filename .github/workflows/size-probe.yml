@@ -1,0 +1,47 @@
+# Temporary: how much flash each optional module costs a DM-32UV build with the Spanish menus on (Capsule's Spanish
+# image). Not a release; delete with the branch
+name: Size probe (Spanish)
+on:
+  push:
+    branches: [probe-spanish]
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        without: [none, m17, mdc1200, ysf, nxdn, p25, aprs, rssi-graph, monitor-scan, cw]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential bison flex texinfo zlib1g-dev \
+            libgmp-dev libmpfr-dev libmpc-dev clang python3 nlohmann-json3-dev
+
+      # The C-SKY compiler and newlib are built once and kept between runs
+      - name: Restore C-SKY toolchain
+        id: toolchain
+        uses: actions/cache@v4
+        with:
+          path: toolchain
+          key: csky-toolchain-${{ runner.os }}-${{ hashFiles('tools/bootstrap_toolchain.sh', 'tools/bootstrap_newlib.sh', 'sources.lock.json') }}
+
+      - name: Build C-SKY toolchain
+        if: steps.toolchain.outputs.cache-hit != 'true'
+        env:
+          SOURCES_ONLY: research/toolchain
+          JOBS: 4
+        run: |
+          sh tools/bootstrap_toolchain.sh
+          sh tools/bootstrap_newlib.sh
+
+      - name: Build firmware
+        run: |
+          W=""
+          [ "${{ matrix.without }}" = none ] || W="--without ${{ matrix.without }}"
+          python3 tools/build_current.py --jobs 4 --with spanish $W 2>&1 | tail -40 || true
+          ls -l build/current/build/dm32/rfoundry_dm32.bin 2>/dev/null || true
+          echo "PROBE without=${{ matrix.without }} size=$(stat -c %s build/current/build/dm32/rfoundry_dm32.bin 2>/dev/null || echo FAIL)"
