@@ -3993,6 +3993,11 @@ msgid "Visual style"
 msgstr "Estilo visual"
 
 #: core/ui/ui_menus.c
+msgctxt "SET_LABEL_NIGHT_STYLE"
+msgid "Auto Night Style"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "SET_LABEL_LANGUAGE"
 msgid "Language"
 msgstr "Idioma/Language"
@@ -4411,6 +4416,11 @@ msgstr "Esta radio no tiene vibrador"
 msgctxt "SET_WHY_COLOR_SCREENS_ONLY"
 msgid "Colors are for color screens"
 msgstr "Colores solo en pantallas color"
+
+#: core/ui/ui_menus.c
+msgctxt "SET_WHY_NIGHT_NEEDS_BUBBLE"
+msgid "Pick a Bubble Visual style first"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "SET_WHY_BUBBLE_OWN_COLORS"

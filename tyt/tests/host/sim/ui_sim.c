@@ -2367,6 +2367,9 @@ enum { SIM_GPS_NONE, SIM_GPS_SEARCH, SIM_GPS_FIX };
 static uint8_t sim_gps;
 static const hal_gps_t sim_gps_hal;	// every hook NULL: fitted, always on
 
+// The GPS fix's UTC time, hhmmss ("utc:" in a script: Auto Night Style's tests)
+static uint32_t sim_utc_hms = 123519;
+
 bool ui_svc_position(ui_position_t *out)
 {
 	memset(out, 0, sizeof(*out));
@@ -2381,7 +2384,8 @@ bool ui_svc_position(ui_position_t *out)
 	out->hdop10 = 9;
 	out->speed_kmh = 4;
 	out->course = 45;
-	out->utc_hms = 123519;
+	out->utc_hms = sim_utc_hms;
+	out->utc_date = 231126;
 	return true;
 }
 
@@ -2739,6 +2743,7 @@ void ui_svc_next_aes_key(channel_t *c)
 
 void sim_reset(const sim_geom_t *g, sim_map_t map)
 {
+	sim_utc_hms = 123519;
 	emergency_on = false;
 	sim_foreign = sim_held = false;
 	disp.width = g->w;
@@ -3934,6 +3939,11 @@ static bool run_token(char *t, char *err, size_t len)
 		ui_svc_setting_set(id, v);
 		ui_apply_setting(id, v);
 		advance(200);
+		return true;
+	}
+	if (strcmp(t, "utc") == 0 && arg != NULL) {
+		sim_utc_hms = (uint32_t)strtoul(arg, NULL, 10);
+		advance(61000);
 		return true;
 	}
 	if (strcmp(t, "battery") == 0 && arg != NULL) {

@@ -1,0 +1,315 @@
+diff --git a/core/settings/settings.h b/core/settings/settings.h
+index 8075d25..b5138eb 100644
+--- a/core/settings/settings.h
++++ b/core/settings/settings.h
+@@ -265,7 +265,8 @@ typedef struct {
+ 	uint8_t pin_verifier[8];	// salted verifier, never the digits
+ 	uint8_t pin_protect_programming;	// explicitly lock CPS and backup interfaces at restart
+ 	uint8_t startup_digits;	// zero in old records means six
+-	uint8_t reserved_pin[2];
++	uint8_t night_style;	// Capsule Auto Night Style: 0 off, n: Visual style n - 1 from sunset to sunrise (was reserved_pin[0])
++	uint8_t reserved_pin[1];
+ 	uint32_t cps_read_salt;	// zero disables the independent CPS read password
+ 	uint8_t cps_read_verifier[8];
+ 	uint16_t rs_fm_roger_mdc_id;	// fallback MDC-1200 unit ID, zero when unset
+diff --git a/core/ui/ui.c b/core/ui/ui.c
+index e22b688..5056274 100644
+--- a/core/ui/ui.c
++++ b/core/ui/ui.c
+@@ -116,7 +116,7 @@ static void ui_task(void *arg)
+ 
+ 	if (have_fb) {
+ #if CONFIG_UI_KAWAII
+-		ui_visual_style_set((uint8_t)ui_svc_setting_get(UI_SET_CLASSIC_STYLE));
++		ui_visual_style_set(ui_style_effective());
+ #endif
+ #if CONFIG_UI_COLOR
+ 		ui_theme_set((uint8_t)ui_svc_setting_get(UI_SET_THEME));
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index d981fa7..0e71dd0 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -240,7 +240,7 @@ static void home_restore_style(void)
+ {
+ #if CONFIG_UI_KAWAII
+     if (sp == 0)
+-        ui_visual_style_set((uint8_t)ui_svc_setting_get(UI_SET_CLASSIC_STYLE));
++        ui_visual_style_set(ui_style_effective());
+ #endif
+ }
+ 
+@@ -1429,7 +1429,7 @@ bool ui_home_key(const input_event_t *ev)
+ 				ui_st.privacy = false;
+ 			ui_toast(TR(HOME_TOAST_CHANGES_UNDONE, "Changes undone"));
+ #if CONFIG_DUAL_WATCH
+-		} else if (ui_svc_setting_get(UI_SET_CLASSIC_STYLE) >= UI_STYLE_CUSTOM) {
++		} else if (ui_style_effective() >= UI_STYLE_CUSTOM) {
+ 			ui_dual_ab_key();	// Custom style: BACK on Home is the A/B key (a toast when the watch is off)
+ 		} else if (ui_st.dual.on) {
+ 			ui_dual_back();
+@@ -2763,7 +2763,7 @@ void ui_app_init(void)
+ 					  UI_SET_HOME_TEXT_COLOR,
+ #endif
+ #if CONFIG_UI_KAWAII
+-					  UI_SET_CLASSIC_STYLE, UI_SET_HOME_NAME_FIRST,
++					  UI_SET_CLASSIC_STYLE, UI_SET_HOME_NAME_FIRST, UI_SET_NIGHT_STYLE,
+ #endif
+ #if CONFIG_DUAL_WATCH
+ 					  UI_SET_DUAL_TALK_BACK, UI_SET_HOME_COMPACT_DUAL,
+@@ -2909,7 +2909,8 @@ void ui_apply_setting(uint8_t id, int32_t v)
+ 		break;
+ #if CONFIG_UI_KAWAII
+ 	case UI_SET_CLASSIC_STYLE:
+-		ui_visual_style_set((uint8_t)v);
++	case UI_SET_NIGHT_STYLE:
++		ui_visual_style_set(ui_style_effective());
+ 		break;
+ 	case UI_SET_HOME_NAME_FIRST:
+ 		ui_home_name_first_set(v != 0);
+@@ -3144,7 +3145,7 @@ void ui_app_key(const input_event_t *ev)
+ 			ui_dual_key();
+ 			return;
+ 		case ACT_AB:
+-			if (ui_svc_setting_get(UI_SET_CLASSIC_STYLE) >= UI_STYLE_CUSTOM && sp == 0 && !typing) {
++			if (ui_style_effective() >= UI_STYLE_CUSTOM && sp == 0 && !typing) {
+ 				// Custom style: SK2 changes the mode (the VFO's; a stored channel has its own)
+ 				if (view->vfo)
+ 					vfo_mode_next();
+@@ -3398,6 +3399,87 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
+ }
+ #endif
+ 
++#if CONFIG_UI_KAWAII
++// ======================= Capsule: Auto Night Style =======================
++// From sunset to sunrise at the radio's position (the sun's center more than 0.833 degrees below the horizon, the
++// usual allowance for refraction and the sun's disc), the Visual style picked in Settings > Display > Auto Night
++// Style; the saved Visual style the rest of the day. The time and place come from a GPS fix: without one the last
++// verdict stands (the saved style before the first fix). Checked with Home's refresh, at most once a minute
++static int8_t night_now = -1;	// -1 not known yet, 0 day, 1 night
++static uint32_t night_ms;
++static bool night_checked;
++
++#if CONFIG_GPS
++// sin and cos without libm, near enough for a display style (error under 0.0002): the angle folded into
++// [-pi/2, pi/2], then the odd Taylor terms to x^9
++static float night_sin(float x)
++{
++	const float pi = 3.14159265f;
++	x -= 2.0f * pi * (float)(int)(x / (2.0f * pi));
++	if (x > pi)
++		x -= 2.0f * pi;
++	else if (x < -pi)
++		x += 2.0f * pi;
++	if (x > pi / 2.0f)
++		x = pi - x;
++	else if (x < -pi / 2.0f)
++		x = -pi - x;
++	float x2 = x * x;
++	return x * (1.0f - x2 / 6.0f * (1.0f - x2 / 20.0f * (1.0f - x2 / 42.0f * (1.0f - x2 / 72.0f))));
++}
++#define night_cos(x)	night_sin((x) + 1.57079633f)
++
++// Is the sun down at this UTC time (hhmmss) and date (ddmmyy) at this place (degrees x 1e7)? NOAA's general solar
++// position formulas, good to a few minutes, which is all a display style needs
++static bool sun_down(uint32_t hms, uint32_t dmy, int32_t lat_e7, int32_t lon_e7)
++{
++	static const uint16_t before[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
++	const float pi = 3.14159265f, rad = pi / 180.0f;
++	unsigned d = dmy / 10000u, m = dmy / 100u % 100u, y = dmy % 100u;
++	if (m < 1u || m > 12u)
++		m = 1u;
++	unsigned doy = before[m - 1u] + d + (m > 2u && y % 4u == 0u);
++	float hour = (float)(hms / 10000u) + (float)(hms / 100u % 100u) / 60.0f + (float)(hms % 100u) / 3600.0f;
++	float g = 2.0f * pi / 365.0f * ((float)doy - 1.0f + (hour - 12.0f) / 24.0f);
++	float decl = 0.006918f - 0.399912f * night_cos(g) + 0.070257f * night_sin(g) - 0.006758f * night_cos(2.0f * g) +
++		     0.000907f * night_sin(2.0f * g) - 0.002697f * night_cos(3.0f * g) + 0.00148f * night_sin(3.0f * g);
++	float eqt = 229.18f * (0.000075f + 0.001868f * night_cos(g) - 0.032077f * night_sin(g) - 0.014615f * night_cos(2.0f * g) -
++			       0.040849f * night_sin(2.0f * g));
++	float lat = (float)lat_e7 * 1e-7f * rad, lon = (float)lon_e7 * 1e-7f;
++	float ha = ((hour * 60.0f + eqt + 4.0f * lon) / 4.0f - 180.0f) * rad;
++	float cz = night_sin(lat) * night_sin(decl) + night_cos(lat) * night_cos(decl) * night_cos(ha);
++	return cz < -0.014544f;	// cos(90.833 degrees)
++}
++#endif
++
++uint8_t ui_style_effective(void)
++{
++	int32_t style = ui_svc_setting_get(UI_SET_CLASSIC_STYLE), night = ui_svc_setting_get(UI_SET_NIGHT_STYLE);
++	if (night > 0 && night <= UI_STYLE_COUNT && night_now == 1)
++		style = night - 1;
++	return (uint8_t)style;
++}
++
++static void night_tick(uint32_t t)
++{
++	if (night_checked && t - night_ms < 60000u)
++		return;
++	night_checked = true;
++	night_ms = t;
++	int8_t was = night_now;
++#if CONFIG_GPS
++	ui_position_t pos;
++	if (ui_svc_setting_get(UI_SET_NIGHT_STYLE) > 0 && ui_svc_position(&pos) && pos.fix && pos.utc_date != 0u &&
++	    pos.utc_hms != 0xFFFFFFFFu)
++		night_now = sun_down(pos.utc_hms, pos.utc_date, pos.lat_e7, pos.lon_e7) ? 1 : 0;
++#endif
++	if (night_now != was && sp == 0)
++		ui_visual_style_set(ui_style_effective());
++}
++#else
++uint8_t ui_style_effective(void) { return 0; }
++#endif
++
+ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ {
+ 	static uint32_t serial_seen;
+@@ -3674,6 +3756,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ 			if ((ui_svc_features() & UI_FEAT_GPS) && ui_svc_setting_get(UI_SET_GPS) != 0)
+ 				ui_st.gps_status = ui_svc_position(&pos) && pos.fix ? UI_GPS_FIX : UI_GPS_SEARCHING;
+ 		}
++#endif
++#if CONFIG_UI_KAWAII
++		night_tick(now);
+ #endif
+ 		last_refresh = now;
+ 		dirty = true;
+diff --git a/core/ui/ui_dual.c b/core/ui/ui_dual.c
+index 7c74eec..e7cb110 100644
+--- a/core/ui/ui_dual.c
++++ b/core/ui/ui_dual.c
+@@ -340,7 +340,7 @@ static void pane_fill(uint8_t i)
+ 	}
+ #endif
+ #if CONFIG_UI_KAWAII
+-    if ((ui_svc_setting_get(UI_SET_CLASSIC_STYLE) == UI_STYLE_FACTORY || ui_svc_setting_get(UI_SET_CLASSIC_STYLE) >= UI_STYLE_CUSTOM) &&
++    if ((ui_style_effective() == UI_STYLE_FACTORY || ui_style_effective() >= UI_STYLE_CUSTOM) &&
+         (ch.rx_tone.type != TONE_NONE || ch.tx_tone.type != TONE_NONE)) {
+         sb_str(&b, "T");
+         if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index d057f4b..fbbe294 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -9072,6 +9072,19 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
+ 	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"),
+ 	TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
+ 	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline") };
++// Capsule Auto Night Style: Off, or the Bubble style to use from sunset to sunrise (UI_STYLE_* + 1)
++static const int16_t v_night[] = { 0, UI_STYLE_CUSTOM + 1, UI_STYLE_CUSTOM_TAN + 1, UI_STYLE_CUSTOM_OLIVE + 1,
++	UI_STYLE_CUSTOM_NAVY + 1, UI_STYLE_CUSTOM_DARK + 1, UI_STYLE_CUSTOM_PURPLE + 1, UI_STYLE_CUSTOM_BLUE + 1,
++	UI_STYLE_CUSTOM_GRAY + 1, UI_STYLE_CUSTOM_GREEN + 1, UI_STYLE_CUSTOM_SKY + 1, UI_STYLE_CUSTOM_RWB + 1,
++	UI_STYLE_CUSTOM_OU + 1, UI_STYLE_CUSTOM_MATRIX + 1, UI_STYLE_CUSTOM_REDLINE + 1 };
++static const tr_id_t n_night[] = { TRN(VALUE_OFF, "Off"),
++	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
++	TRX(SET_VALUE_STYLE_CUSTOM_OLIVE, "Olive"), TRX(SET_VALUE_STYLE_CUSTOM_NAVY, "Navy"),
++	TRX(SET_VALUE_STYLE_CUSTOM_DARK, "Dark"), TRX(SET_VALUE_STYLE_CUSTOM_PURPLE, "Purple"),
++	TRX(SET_VALUE_STYLE_CUSTOM_BLUE, "Blue"), TRX(SET_VALUE_STYLE_CUSTOM_GRAY, "Gray"),
++	TRX(SET_VALUE_STYLE_CUSTOM_GREEN, "Green"), TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
++	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"), TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
++	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline") };
+ #endif
+ static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
+ 	UI_THEME_BLACK_ORANGE };
+@@ -9392,6 +9405,8 @@ static const set_item_t s_display[] = {
+ #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
+ 	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home estilo", UI_SET_CLASSIC_STYLE,
+ 		v_style, n_style),
++	LIST(TRN(SET_LABEL_NIGHT_STYLE, "Auto Night Style"), "night dark sunset evening dim", UI_SET_NIGHT_STYLE,
++		v_night, n_night),
+ 	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
+ #endif
+ 	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
+diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
+index 38086d4..cf56918 100644
+--- a/core/ui/ui_screens.h
++++ b/core/ui/ui_screens.h
+@@ -224,6 +224,8 @@ extern ui_colors_t ui_col;
+ enum { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT, UI_THEME_BLACK_ORANGE, UI_THEME_COUNT };
+ void ui_theme_set(uint8_t theme);
+ uint8_t ui_theme_get(void);
++// The Visual style in use: the saved one, or Auto Night Style's between sunset and sunrise (ui_app.c)
++uint8_t ui_style_effective(void);
+ #if CONFIG_UI_KAWAII
+ bool ui_style_available(void);
+ void ui_visual_style_set(uint8_t style);
+diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
+index 5cb4d6b..1d06c3b 100644
+--- a/core/ui/ui_svc.h
++++ b/core/ui/ui_svc.h
+@@ -513,6 +513,7 @@ typedef enum {
+ 	UI_SET_DIGITAL_BASS, UI_SET_DIGITAL_TREBLE,
+ 	UI_SET_DSTAR_TX_EQ,
+ 	UI_SET_POS_YSF_CALLS,
++	UI_SET_NIGHT_STYLE,	// Capsule Auto Night Style: 0 off, n: UI_STYLE_* n - 1 from sunset to sunrise (CONFIG_UI_KAWAII)
+ 	UI_SET_COUNT
+ } ui_setting_t;
+ 
+diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
+index 2db1d81..41031f9 100644
+--- a/core/ui/ui_svc_storage.c
++++ b/core/ui/ui_svc_storage.c
+@@ -324,6 +324,9 @@ int32_t ui_svc_setting_get(uint8_t id)
+ 	case UI_SET_HOME_NAME_FIRST:
+ 		settings_read(&st);
+ 		return st.home_name_first == 1;
++	case UI_SET_NIGHT_STYLE:
++		settings_read(&st);
++		return st.night_style <= UI_STYLE_COUNT ? st.night_style : 0;
+ #endif
+ 	case UI_SET_HOME_ZONE:
+ 	case UI_SET_HOME_COMPACT_DUAL:
+@@ -594,6 +597,11 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 		st->home_name_first = value != 0;
+ 		settings_end(hal_millis());
+ 		return true;
++	case UI_SET_NIGHT_STYLE:
++		st = settings_begin();
++		st->night_style = value > 0 && value <= UI_STYLE_COUNT ? (uint8_t)value : 0;
++		settings_end(hal_millis());
++		return true;
+ #endif
+ 	case UI_SET_HOME_ZONE:
+ 	case UI_SET_HOME_COMPACT_DUAL: {
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index 53c1053..fa7795c 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -2871,6 +2871,9 @@ static const ui_gps_sat_t sim_sats[] = {
+ };
+ #define SIM_SATS	(sizeof(sim_sats) / sizeof(sim_sats[0]))
+ 
++// The GPS fix's UTC time, hhmmss ("utc:" in a script: Auto Night Style's tests)
++static uint32_t sim_utc_hms = 123519;
++
+ bool ui_svc_position(ui_position_t *out)
+ {
+ 	memset(out, 0, sizeof(*out));
+@@ -2885,7 +2888,7 @@ bool ui_svc_position(ui_position_t *out)
+ 	out->hdop10 = 9;
+ 	out->speed_kmh = 4;
+ 	out->course = 45;
+-	out->utc_hms = 123519;
++	out->utc_hms = sim_utc_hms;
+ 	out->utc_date = 231126;
+ 	return true;
+ }
+@@ -3045,6 +3048,7 @@ static void advance(uint32_t ms)
+ 
+ void sim_reset(const sim_geom_t *g, sim_map_t map)
+ {
++	sim_utc_hms = 123519;
+ 	emergency_on = false;
+ 	sim_foreign = sim_held = false;
+ 	disp.width = g->w;
+@@ -4366,6 +4370,11 @@ static bool run_token(char *t, char *err, size_t len)
+ 		advance(200);
+ 		return true;
+ 	}
++	if (strcmp(t, "utc") == 0 && arg != NULL) {
++		sim_utc_hms = (uint32_t)strtoul(arg, NULL, 10);
++		advance(61000);
++		return true;
++	}
+ 	if (strcmp(t, "battery") == 0 && arg != NULL) {
+ 		battery = (uint8_t)atoi(arg);
+ 		advance(1100);

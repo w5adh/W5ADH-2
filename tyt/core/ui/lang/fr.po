@@ -3993,6 +3993,11 @@ msgid "Visual style"
 msgstr "Style visuel"
 
 #: core/ui/ui_menus.c
+msgctxt "SET_LABEL_NIGHT_STYLE"
+msgid "Auto Night Style"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "SET_LABEL_LANGUAGE"
 msgid "Language"
 msgstr "Langue / Language"
@@ -4411,6 +4416,11 @@ msgstr "Pas de vibreur"
 msgctxt "SET_WHY_COLOR_SCREENS_ONLY"
 msgid "Colors are for color screens"
 msgstr "Écran couleur requis"
+
+#: core/ui/ui_menus.c
+msgctxt "SET_WHY_NIGHT_NEEDS_BUBBLE"
+msgid "Pick a Bubble Visual style first"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "SET_WHY_BUBBLE_OWN_COLORS"

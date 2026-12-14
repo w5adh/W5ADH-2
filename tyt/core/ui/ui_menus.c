@@ -6652,6 +6652,16 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_STYLE_STANDARD, "Standard"),
 	TRX(SET_VALUE_STYLE_OKLAHOMA, "Oklahoma"),
 	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"),
 	TRX(SET_VALUE_STYLE_REDLINE, "Redline") };
+// Capsule Auto Night Style: Off, or the Bubble style to use from sunset to sunrise (UI_STYLE_* + 1)
+static const int16_t v_night[] = { 0, UI_STYLE_CUSTOM + 1, UI_STYLE_BUBBLE + 1, UI_STYLE_OLIVE + 1, UI_STYLE_NAVY + 1,
+	UI_STYLE_DARK + 1, UI_STYLE_PURPLE + 1, UI_STYLE_BLUE + 1, UI_STYLE_GRAY + 1, UI_STYLE_GREEN + 1,
+	UI_STYLE_LIGHT_BLUE + 1, UI_STYLE_RWB + 1, UI_STYLE_OKLAHOMA + 1, UI_STYLE_MATRIX + 1, UI_STYLE_REDLINE + 1 };
+static const tr_id_t n_night[] = { TRN(VALUE_OFF, "Off"), TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"),
+	TRX(SET_VALUE_STYLE_BUBBLE, "Tan"), TRX(SET_VALUE_STYLE_OLIVE, "Olive"), TRX(SET_VALUE_STYLE_NAVY, "Navy"),
+	TRX(SET_VALUE_STYLE_DARK, "Dark"), TRX(SET_VALUE_STYLE_PURPLE, "Purple"), TRX(SET_VALUE_STYLE_BLUE, "Blue"),
+	TRX(SET_VALUE_STYLE_GRAY, "Gray"), TRX(SET_VALUE_STYLE_GREEN, "Green"), TRX(SET_VALUE_STYLE_LIGHT_BLUE, "Light Blue"),
+	TRX(SET_VALUE_STYLE_RWB, TEXT_ALT_OPEN "Red White Blue" TEXT_ALT_NEXT "RWB" TEXT_ALT_CLOSE), TRX(SET_VALUE_STYLE_OKLAHOMA, "Oklahoma"),
+	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_REDLINE, "Redline") };
 #endif
 static const int16_t v_accent[] = { UI_ACCENT_DEFAULT, UI_ACCENT_RED, UI_ACCENT_ORANGE, UI_ACCENT_YELLOW, UI_ACCENT_TEAL,
 				     UI_ACCENT_BLUE, UI_ACCENT_PURPLE, UI_ACCENT_PINK };
@@ -6918,6 +6928,8 @@ static const set_item_t s_display[] = {
 #endif
 #if CONFIG_UI_COLOR && CONFIG_THEME_BUBBLE	// after the rows that were there before it, so they keep their places
 	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "bubble look rounded", UI_SET_STYLE, v_style, n_style),
+	LIST(TRN(SET_LABEL_NIGHT_STYLE, "Auto Night Style"), "night dark sunset evening dim", UI_SET_NIGHT_STYLE,
+		v_night, n_night),
 #endif
 	// Last, so the rows above keep their places; its search words are "language" in other languages, for a user who
 	// can't read the English
@@ -7642,6 +7654,12 @@ static const char *set_why_not(const set_item_t *s)
 	case UI_SET_THEME:
 	case UI_SET_ACCENT:
 	case UI_SET_STRIP:
+	case UI_SET_NIGHT_STYLE:
+		if (board.display != NULL && board.display->bpp == 1)
+			return TR(SET_WHY_COLOR_SCREENS_ONLY, "Colors are for color screens");
+		// a Bubble style at night: Standard keeps its own look all day
+		return ui_svc_setting_get(UI_SET_STYLE) == UI_STYLE_STANDARD ?
+			TR(SET_WHY_NIGHT_NEEDS_BUBBLE, "Pick a Bubble Visual style first") : NULL;
 	case UI_SET_STYLE:
 		if (board.display != NULL && board.display->bpp == 1)
 			return TR(SET_WHY_COLOR_SCREENS_ONLY, "Colors are for color screens");

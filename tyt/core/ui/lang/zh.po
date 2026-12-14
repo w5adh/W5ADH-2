@@ -3995,6 +3995,11 @@ msgid "Visual style"
 msgstr "显示风格"
 
 #: core/ui/ui_menus.c
+msgctxt "SET_LABEL_NIGHT_STYLE"
+msgid "Auto Night Style"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "SET_LABEL_LANGUAGE"
 msgid "Language"
 msgstr "语言"
@@ -4413,6 +4418,11 @@ msgstr "本机无振动马达"
 msgctxt "SET_WHY_COLOR_SCREENS_ONLY"
 msgid "Colors are for color screens"
 msgstr "颜色仅用于彩屏"
+
+#: core/ui/ui_menus.c
+msgctxt "SET_WHY_NIGHT_NEEDS_BUBBLE"
+msgid "Pick a Bubble Visual style first"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "SET_WHY_BUBBLE_OWN_COLORS"

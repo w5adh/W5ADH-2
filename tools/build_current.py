@@ -421,6 +421,8 @@ def prepare(tree, dstar=False):
 	run('git', 'apply', '--binary', PATCH_DIR / 'capsule-splash.patch', cwd=tree)
 	# Capsule's default keys: SK1 Scan (held: broadcast FM and back), SK2 dual watch; the "MHz" on Home
 	run('git', 'apply', '--binary', PATCH_DIR / 'capsule-keys.patch', cwd=tree)
+	# Capsule Auto Night Style: Settings > Display, a Bubble style from sunset to sunrise at the GPS position
+	run('git', 'apply', '--binary', PATCH_DIR / 'capsule-night-style.patch', cwd=tree)
 	# the Capsule release number for the startup screen (CAPSULE_VERSION, set by .github/workflows/capsule.yml)
 	capsule = os.environ.get('CAPSULE_VERSION', '')
 	if capsule:

@@ -2020,7 +2020,7 @@ void ui_app_init(void)
 	static const uint8_t ui_ids[] = { UI_SET_HINTS, UI_SET_LARGE_TEXT, UI_SET_AUTO_LOCK_S, UI_SET_BRIGHTNESS,
 					  UI_SET_ALIAS_SHOW, UI_SET_PTT_LOCKED, UI_SET_HEAR_ALL_DEFAULT, UI_SET_MESSAGE_TONE,
 					  UI_SET_UPDOWN_HOME, UI_SET_LABEL_FIRST, UI_SET_LOW_BATTERY, UI_SET_AUTO_OFF_MIN, UI_SET_THEME, UI_SET_ACCENT,
-					  UI_SET_STRIP, UI_SET_STYLE, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
+					  UI_SET_STRIP, UI_SET_STYLE, UI_SET_NIGHT_STYLE, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
 					  UI_SET_KNOB_WHEN_LOCKED,
 #if CONFIG_DUAL_WATCH
 					  UI_SET_DUAL_TALK_BACK,
@@ -2123,7 +2123,8 @@ void ui_apply_setting(uint8_t id, int32_t v)
 		ui_strip_set(v != 0);
 		break;
 	case UI_SET_STYLE:
-		ui_style_set((uint8_t)v);
+	case UI_SET_NIGHT_STYLE:
+		ui_style_set(ui_style_effective());
 		break;
 	case UI_SET_LANGUAGE:
 		if (!lang_set(lang_find(v)))
@@ -2607,6 +2608,85 @@ void ui_app_set_view(const radio_view_t *v)
 
 // noinline: LTO inlines it into ui_task or not by how the build's partitions fall, and inlined, its frame (the
 // events' banner text and buffers) sits under every key path as well
+// ======================= Capsule: Auto Night Style =======================
+// From sunset to sunrise at the radio's position (the sun's center more than 0.833 degrees below the horizon, the
+// usual allowance for refraction and the sun's disc), the Visual style picked in Settings > Display > Auto Night
+// Style; the saved Visual style the rest of the day. The time and place come from a GPS fix: without one the last
+// verdict stands (the saved style before the first fix). Checked at most once a minute
+static int8_t night_now = -1;	// -1 not known yet, 0 day, 1 night
+
+#if CONFIG_THEME_BUBBLE && CONFIG_GPS
+// sin and cos without libm, near enough for a display style (error under 0.0002): the angle folded into
+// [-pi/2, pi/2], then the odd Taylor terms to x^9
+static float night_sin(float x)
+{
+	const float pi = 3.14159265f;
+	x -= 2.0f * pi * (float)(int)(x / (2.0f * pi));
+	if (x > pi)
+		x -= 2.0f * pi;
+	else if (x < -pi)
+		x += 2.0f * pi;
+	if (x > pi / 2.0f)
+		x = pi - x;
+	else if (x < -pi / 2.0f)
+		x = -pi - x;
+	float x2 = x * x;
+	return x * (1.0f - x2 / 6.0f * (1.0f - x2 / 20.0f * (1.0f - x2 / 42.0f * (1.0f - x2 / 72.0f))));
+}
+#define night_cos(x)	night_sin((x) + 1.57079633f)
+
+// Is the sun down at this UTC time (hhmmss) and date (ddmmyy) at this place (degrees x 1e7)? NOAA's general solar
+// position formulas, good to a few minutes, which is all a display style needs
+static bool sun_down(uint32_t hms, uint32_t dmy, int32_t lat_e7, int32_t lon_e7)
+{
+	static const uint16_t before[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+	const float pi = 3.14159265f, rad = pi / 180.0f;
+	unsigned d = dmy / 10000u, m = dmy / 100u % 100u, y = dmy % 100u;
+	if (m < 1u || m > 12u)
+		m = 1u;
+	unsigned doy = before[m - 1u] + d + (m > 2u && y % 4u == 0u);
+	float hour = (float)(hms / 10000u) + (float)(hms / 100u % 100u) / 60.0f + (float)(hms % 100u) / 3600.0f;
+	float g = 2.0f * pi / 365.0f * ((float)doy - 1.0f + (hour - 12.0f) / 24.0f);
+	float decl = 0.006918f - 0.399912f * night_cos(g) + 0.070257f * night_sin(g) - 0.006758f * night_cos(2.0f * g) +
+		     0.000907f * night_sin(2.0f * g) - 0.002697f * night_cos(3.0f * g) + 0.00148f * night_sin(3.0f * g);
+	float eqt = 229.18f * (0.000075f + 0.001868f * night_cos(g) - 0.032077f * night_sin(g) - 0.014615f * night_cos(2.0f * g) -
+			       0.040849f * night_sin(2.0f * g));
+	float lat = (float)lat_e7 * 1e-7f * rad, lon = (float)lon_e7 * 1e-7f;
+	float ha = ((hour * 60.0f + eqt + 4.0f * lon) / 4.0f - 180.0f) * rad;
+	float cz = night_sin(lat) * night_sin(decl) + night_cos(lat) * night_cos(decl) * night_cos(ha);
+	return cz < -0.014544f;	// cos(90.833 degrees)
+}
+#endif
+
+uint8_t ui_style_effective(void)
+{
+	int32_t style = ui_svc_setting_get(UI_SET_STYLE), night = ui_svc_setting_get(UI_SET_NIGHT_STYLE);
+	if (style != UI_STYLE_STANDARD && night > 0 && night <= UI_STYLE_COUNT && night_now == 1)
+		style = night - 1;
+	return (uint8_t)style;
+}
+
+#if CONFIG_THEME_BUBBLE
+static void night_tick(uint32_t t)
+{
+	static uint32_t checked;
+	static bool once;
+	if (once && t - checked < 60000u)
+		return;
+	once = true;
+	checked = t;
+	int8_t was = night_now;
+#if CONFIG_GPS
+	ui_position_t pos;
+	if (ui_svc_setting_get(UI_SET_NIGHT_STYLE) > 0 && ui_svc_position(&pos) && pos.fix && pos.utc_date != 0u &&
+	    pos.utc_hms != 0xFFFFFFFFu)
+		night_now = sun_down(pos.utc_hms, pos.utc_date, pos.lat_e7, pos.lon_e7) ? 1 : 0;
+#endif
+	if (night_now != was)
+		ui_style_set(ui_style_effective());
+}
+#endif
+
 __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
 {
 	static uint32_t serial_seen;
@@ -2783,6 +2863,9 @@ __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_m
 			dirty = true;
 		}
 	}
+#endif
+#if CONFIG_THEME_BUBBLE
+	night_tick(now);
 #endif
 	bool scanning = v->scan != 0 && v->scan != 3;	// 3: dual watch, which Home shows on its own (ui_dual.c)
 #if CONFIG_DUAL_WATCH

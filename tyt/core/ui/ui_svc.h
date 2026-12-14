@@ -236,6 +236,7 @@ typedef struct {
 	uint16_t hdop10;	// horizontal dilution x 10, 0xFFFF unknown
 	uint16_t speed_kmh, course;	// 0xFFFF unknown
 	uint32_t utc_hms;	// hhmmss, 0xFFFFFFFF unknown
+	uint32_t utc_date;	// ddmmyy, 0 unknown (Capsule Auto Night Style)
 } ui_position_t;
 bool ui_svc_position(ui_position_t *out);	// false: no GPS on this radio (or off)
 #if CONFIG_GPS && CONFIG_POSITION && CONFIG_SATELLITE_TLE
@@ -469,6 +470,9 @@ typedef enum {
 	// (UI_FEAT_SPEAKER_SELECT, CONFIG_SPEAKER_SELECT; settings_t.sound_flags bit SETTINGS_SOUND_HANDSET_SPK)
 	UI_SET_HANDSET_SPK,
 	UI_SET_STYLE,		// the visual style, UI_STYLE_* (Settings > Display, CONFIG_THEME_BUBBLE; settings_t.ui_style)
+	// Capsule Auto Night Style: 0 off, n: UI_STYLE_* n - 1 from sunset to sunrise (CONFIG_THEME_BUBBLE;
+	// settings_t.night_style)
+	UI_SET_NIGHT_STYLE,
 	UI_SET_COUNT
 } ui_setting_t;
 
