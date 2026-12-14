@@ -35,9 +35,12 @@ The manual names keys by the job they do. Each radio puts those jobs on its own 
 | **\*** | Quick settings / lock or unlock the keys | **\*** | **\*** | **\*** | **\*** | P1 | **\*** |
 | **#** | Actions / Recent | **#** | **#** | **#** | **#** | P2 | **#** |
 | **0** to **9** | Number keys | Number keys | Number keys | Number keys | Number keys | None | Number keys |
-| **Monitor** | FM: squelch open while held. DMR: digital monitor on / off | SK1 | SK1 | SK1 | SK1 | P3 | SK1 |
+| **Monitor** | FM: squelch open while held. DMR: digital monitor on / off | SK1 | Hold SK1 (latched, as Monitor toggle) | Hold SK1 (latched, as Monitor toggle) | None | P3 | SK1 |
+| **Scan** | Scan on / off | None | SK1 | SK1 | SK1 | None | None |
+| **Broadcast FM** | The VFO on broadcast FM; held again, back to the channel or VFO from before | None | None | None | Hold SK1 | None | None |
 | **Talk target** | Talk target picker | Hold **#** | Hold **#** | Hold **#** | Hold **#** | Hold **P2** | Hold **#** |
-| **A/B** | Dual watch: the other channel / dual watch on or off | SK2 | SK2 | SK2 | SK2 | TONE/T.SEL | A/B key, SK2 |
+| **A/B** | Dual watch: the other channel / dual watch on or off | SK2 | Red Back key on the dual watch Home | Red Back key on the dual watch Home | Left, Right on the dual watch Home | TONE/T.SEL | A/B key, SK2 |
+| **Dual watch** | Dual watch on / off | Hold SK2 | SK2 | SK2 | SK2 | Hold TONE/T.SEL | Hold A/B key, hold SK2 |
 | **Power level** | Next power level / emergency (held 1.5 s) | SK3 | None | None | None | None | None |
 | **Previous zone**, **Next zone** | Step the zone on Home | P1, P2 | None | None | P1, P2 | None | Left, Right |
 | **VFO** | Between the channel and the VFO / copy the channel to the VFO | None | None | None | None | None | VFO/MR key |
@@ -84,13 +87,15 @@ yet, and the core doesn't use them.
 | Radio | Dual watch | Start | Switch A / B |
 |---|---|---|---|
 | DM-1701 | Pseudo, one receiver. The core's alternation between two channels of one zone is checked on air; the new dual watch (any zone, the VFO, the screens) is not yet | **\***, **7**, or hold **SK2** | **SK2** (a press), **#**, **1** |
-| MD-380 | Pseudo, one receiver. Not checked on air | **\***, **7**, or hold **SK2** | **SK2** (a press), **#**, **1** |
-| MD-UV380 | Pseudo, one receiver (one AT1846S for both bands). Not checked on air | **\***, **7**, or hold **SK2** | **SK2** (a press), **#**, **1** |
-| DM-32UV | Pseudo, one receiver. Not checked on air (scan isn't checked on this radio yet) | **\***, **7**, or hold **SK2** | **SK2** (a press), **#**, **1** |
+| MD-380 | Pseudo, one receiver. Not checked on air | **SK2**, **\***, **7** | The red **Back** key, **#**, **1** |
+| MD-UV380 | Pseudo, one receiver (one AT1846S for both bands). Not checked on air | **SK2**, **\***, **7** | The red **Back** key, **#**, **1** |
+| DM-32UV | Pseudo, one receiver. Not checked on air (scan isn't checked on this radio yet) | **SK2**, **\***, **7** | **Left** / **Right**, **#**, **1** |
 | DB25-D PRO | Pseudo, one receiver. Not checked on air. Its second BK4819 chip is a local oscillator for the receive chain, not a second receiver | Hold the **TONE/T.SEL** key | A press of **TONE/T.SEL** |
 | DM-1801 Pro | Pseudo, one receiver. Not checked on air | Hold the **A/B** key, **\***, **7**, or hold **SK2** | The **A/B** key or **SK2** (a press), **#**, **1** |
 
-Holding **SK2** is dual watch on every radio in this table that has an SK2, and on the DB25-D PRO holding the tone key is. A press of
+Capsule: on the MD-380, MD-UV380 and DM-32UV a press of **SK2** starts and stops dual watch, and on the MD-380 and
+MD-UV380 the red **Back** key switches A / B on the dual watch Home (in the menus it is still Back). On the other
+radios holding **SK2** is dual watch, and on the DB25-D PRO holding the tone key is. A press of
 **SK2** (the tone key on the DB25-D PRO) switches A / B, and with dual watch off says "Turn on dual watch first". The
 DM-1801 Pro's A/B key does both: a press switches A / B, a hold starts and stops dual watch. On it the zones are on **Left** / **Right**, or in the Zones menu.
 On both it and the DM-32UV, **Left** / **Right** step the zone in dual watch too, moving the selected channel.
@@ -308,10 +313,10 @@ Follow [Installing](02-installing.md) with these values. To keep the stock codep
 | Key | Role |
 |---|---|
 | Green Menu key | **OK** |
-| Red Back key | **Back** |
+| Red Back key | **Back**. On the dual watch Home: **A/B** |
 | Arrow keys | **Up**, **Down** |
-| SK1 | **Monitor** |
-| SK2 | **A/B** |
+| SK1 | **Scan**. Held: **Monitor toggle** |
+| SK2 | **Dual watch** on / off |
 | **PTT** | **PTT** |
 | Channel switch | Channel knob. A 16-position switch, not an endless knob: RadioFoundry turns each change of position into steps |
 
@@ -390,10 +395,10 @@ Follow [Installing](02-installing.md) with these values.
 | Key | Role |
 |---|---|
 | Green Menu key | **OK** |
-| Red Back key | **Back** |
+| Red Back key | **Back**. On the dual watch Home: **A/B** |
 | Arrow keys | **Up**, **Down** |
-| SK1 (upper side key) | **Monitor** |
-| SK2 (lower side key) | **A/B** |
+| SK1 (upper side key) | **Scan**. Held: **Monitor toggle** |
+| SK2 (lower side key) | **Dual watch** on / off |
 | **PTT** | **PTT** |
 | Channel knob | Channel knob |
 
@@ -455,8 +460,8 @@ Follow [Installing](02-installing.md) with these values. To keep the stock codep
 | Red Back key | **Back** |
 | Up, Down | **Up**, **Down** |
 | P1, P2 (left and right on the 4-way key) | On Home, press or hold: **Previous zone**, **Next zone**, or what Settings > Keys sets for them. Left and right in the menus |
-| SK1 (the side key below **PTT**) | **Monitor**. Held with **PTT** at power-on, it starts the bootloader |
-| SK2 | **A/B** |
+| SK1 (the side key below **PTT**) | **Scan**. Held: **Broadcast FM**, held again back to the channel or VFO from before. Held with **PTT** at power-on, it starts the bootloader |
+| SK2 | **Dual watch** on / off |
 | **PTT** | **PTT** |
 | Channel knob | Channel knob |
 

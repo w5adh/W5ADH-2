@@ -3567,18 +3567,18 @@ static const char *dual_hint(const radio_view_t *v, const ui_state_t *s)
 	// Talk back on the channel a call came in on: the way back now
 	if (d->back_to != UI_DUAL_NONE)
 		return d->back_to ?
-			TR(DUAL_HINT_BACK_TO_B, TEXT_ALT_OPEN "# 1 back to B  Back stop"
+			TR(DUAL_HINT_BACK_TO_B_AB, TEXT_ALT_OPEN "# 1 back to B  Back A/B"
 				TEXT_ALT_NEXT "# 1 back to B" TEXT_ALT_CLOSE) :
-			TR(DUAL_HINT_BACK_TO_A, TEXT_ALT_OPEN "# 1 back to A  Back stop"
+			TR(DUAL_HINT_BACK_TO_A_AB, TEXT_ALT_OPEN "# 1 back to A  Back A/B"
 				TEXT_ALT_NEXT "# 1 back to A" TEXT_ALT_CLOSE);
 	// A call just came in on the other channel: the way to answer it there
 	if (d->last != UI_DUAL_NONE && d->last != d->sel && s->now_ms - d->last_ms < 10000u)
 		return d->last ?
-			TR(DUAL_HINT_TALK_ON_B, TEXT_ALT_OPEN "# 1 talk on B  Back stop"
+			TR(DUAL_HINT_TALK_ON_B_AB, TEXT_ALT_OPEN "# 1 talk on B  Back A/B"
 				TEXT_ALT_NEXT "# 1 talk on B" TEXT_ALT_CLOSE) :
-			TR(DUAL_HINT_TALK_ON_A, TEXT_ALT_OPEN "# 1 talk on A  Back stop"
+			TR(DUAL_HINT_TALK_ON_A_AB, TEXT_ALT_OPEN "# 1 talk on A  Back A/B"
 				TEXT_ALT_NEXT "# 1 talk on A" TEXT_ALT_CLOSE);
-	return TR(DUAL_HINT_OPTIONS, "# options  Back stop");
+	return TR(DUAL_HINT_OPTIONS_AB, "# options  Back A/B");
 }
 
 // The richest layout that fits avail rows: names in the large font first, then fewer rows, never a smaller font for a

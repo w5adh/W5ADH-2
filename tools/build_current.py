@@ -418,6 +418,8 @@ def prepare(tree, dstar=False):
 	run('git', 'apply', '--binary', PATCH_DIR / 'custom-ui.patch', cwd=tree)
 	# Capsule startup screen: the logo when the owner hasn't loaded a startup image of their own
 	run('git', 'apply', '--binary', PATCH_DIR / 'capsule-splash.patch', cwd=tree)
+	# Capsule's default keys: SK1 Scan (held: broadcast FM and back), SK2 dual watch; the "MHz" on Home
+	run('git', 'apply', '--binary', PATCH_DIR / 'capsule-keys.patch', cwd=tree)
 	# the Capsule release number for the startup screen (CAPSULE_VERSION, set by .github/workflows/capsule.yml)
 	capsule = os.environ.get('CAPSULE_VERSION', '')
 	if capsule:

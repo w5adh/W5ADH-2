@@ -1262,7 +1262,7 @@ bool ui_home_key(const input_event_t *ev)
 			ui_toast(TR(HOME_TOAST_CHANGES_UNDONE, "Changes undone"));
 #if CONFIG_DUAL_WATCH
 		} else if (ui_st.dual.on) {
-			ui_dual_back();
+			ui_dual_ab_key();	// Capsule: the red key is A/B on the dual watch Home (SK2 stops the watch)
 #endif
 		}
 		dirty = true;

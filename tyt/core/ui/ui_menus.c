@@ -7486,12 +7486,39 @@ static const set_item_t *set_item_at(uint16_t i)
 
 #if CONFIG_KEY_ASSIGN
 // A home key left at Default (P1, P2: board.home_keys) does on Home what its arrow does there: the zone. Say that
-// instead of "Default". NULL for any other key or value
+// instead of "Default"; a side key at Default, its default. NULL for any other key or value
 static const char *home_key_default(uint8_t id, int32_t v)
 {
 	uint8_t k = (uint8_t)(id - UI_SET_KEY_FIRST);
-	if (v != KEYFN_DEFAULT || id < UI_SET_KEY_FIRST || id > UI_SET_KEY_LAST || k / 2u < board.side_key_count ||
-	    k / 2u >= board.side_key_count + board.home_key_count)
+	if (v != KEYFN_DEFAULT || id < UI_SET_KEY_FIRST || id > UI_SET_KEY_LAST)
+		return NULL;
+	// Capsule: a side key left at Default says what its default is (the board's key map)
+	if (k / 2u < board.side_key_count) {
+		for (uint8_t i = 0; i < board.keymap_len; i++) {
+			if (board.keymap[i].bit != board.side_keys[k / 2u])
+				continue;
+			switch ((k & 1u) ? board.keymap[i].long_action : board.keymap[i].short_action) {
+			case ACT_SCAN:
+				return TR(WORD_SCAN, "Scan");
+			case ACT_MONITOR:
+				return TR(KEYFN_VALUE_MONITOR, "Monitor");
+			case ACT_MONITOR_TOGGLE:
+				return TR(KEYFN_VALUE_MONITOR_TOGGLE, "Monitor toggle");
+#if CONFIG_DUAL_WATCH
+			case ACT_DUAL_WATCH:
+				return TR(WORD_DUAL_WATCH, "Dual watch");
+			case ACT_USER_2:	// the long SK2 (ui_app.c)
+				return (k & 1u) ? TR(WORD_DUAL_WATCH, "Dual watch") : NULL;
+			case ACT_AB:
+				return tr(TRX(KEYFN_VALUE_A_B, "A/B"));
+#endif
+			default:
+				return NULL;
+			}
+		}
+		return NULL;
+	}
+	if (k / 2u >= board.side_key_count + board.home_key_count)
 		return NULL;
 	uint8_t bit = board.home_keys[k / 2u - board.side_key_count];
 	for (uint8_t i = 0; i < board.keymap_len; i++) {

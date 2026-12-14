@@ -5375,16 +5375,6 @@ msgid "Release PTT to stop"
 msgstr "松开 PTT 停止"
 
 #: core/ui/ui_screens.c
-msgctxt "CALL_CHIP_LATE"
-msgid " late"
-msgstr " 晚"
-
-#: core/ui/ui_screens.c
-msgctxt "CALL_CHIP_EMERGENCY"
-msgid " EMERGENCY"
-msgstr " 紧急"
-
-#: core/ui/ui_screens.c
 msgctxt "CALL_WHY_ENCRYPTED"
 msgid "Encrypted: not played"
 msgstr "已加密：不播放"
@@ -5395,9 +5385,19 @@ msgid "Other TG: not played"
 msgstr "其他通话组：不播放"
 
 #: core/ui/ui_screens.c
+msgctxt "CALL_CHIP_EMERGENCY"
+msgid " EMERGENCY"
+msgstr " 紧急"
+
+#: core/ui/ui_screens.c
 msgctxt "CALL_HINT_MON_DMON"
 msgid "MON: digital monitor"
 msgstr "MON：数字监听"
+
+#: core/ui/ui_screens.c
+msgctxt "CALL_CHIP_LATE"
+msgid " late"
+msgstr " 晚"
 
 #: core/ui/ui_screens.c
 msgctxt "ACTIVITY_STATE_SQUELCH_OPEN"
@@ -5525,29 +5525,29 @@ msgid ", muted"
 msgstr "，已静音"
 
 #: core/ui/ui_screens.c
-msgctxt "DUAL_HINT_BACK_TO_B"
-msgid "{# 1 back to B  Back stop|# 1 back to B}"
-msgstr "{# 1 回 B  返回 停止|# 1 回 B}"
+msgctxt "DUAL_HINT_BACK_TO_B_AB"
+msgid "{# 1 back to B  Back A/B|# 1 back to B}"
+msgstr ""
 
 #: core/ui/ui_screens.c
-msgctxt "DUAL_HINT_BACK_TO_A"
-msgid "{# 1 back to A  Back stop|# 1 back to A}"
-msgstr "{# 1 回 A  返回 停止|# 1 回 A}"
+msgctxt "DUAL_HINT_BACK_TO_A_AB"
+msgid "{# 1 back to A  Back A/B|# 1 back to A}"
+msgstr ""
 
 #: core/ui/ui_screens.c
-msgctxt "DUAL_HINT_TALK_ON_B"
-msgid "{# 1 talk on B  Back stop|# 1 talk on B}"
-msgstr "{# 1 在 B 通话  返回 停止|# 1 在 B 通话}"
+msgctxt "DUAL_HINT_TALK_ON_B_AB"
+msgid "{# 1 talk on B  Back A/B|# 1 talk on B}"
+msgstr ""
 
 #: core/ui/ui_screens.c
-msgctxt "DUAL_HINT_TALK_ON_A"
-msgid "{# 1 talk on A  Back stop|# 1 talk on A}"
-msgstr "{# 1 在 A 通话  返回 停止|# 1 在 A 通话}"
+msgctxt "DUAL_HINT_TALK_ON_A_AB"
+msgid "{# 1 talk on A  Back A/B|# 1 talk on A}"
+msgstr ""
 
 #: core/ui/ui_screens.c
-msgctxt "DUAL_HINT_OPTIONS"
-msgid "# options  Back stop"
-msgstr "# 选项  返回 停止"
+msgctxt "DUAL_HINT_OPTIONS_AB"
+msgid "# options  Back A/B"
+msgstr ""
 
 #: core/ui/ui_screens.c
 msgctxt "BANNER_HINT_OPEN"

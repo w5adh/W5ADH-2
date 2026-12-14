@@ -374,17 +374,17 @@ static const flow_t flows[] = {
 	// Dual watch (docs/ux/dual-watch.md): on in a few presses, PTT on the selected channel, the other one press away
 	{ "11 dual watch: start, B the next channel", "", "quick 7", "dual=1 sel=A pos=3 bpos=4 screen=home", 2, false },
 	{ "11 dual watch: start, then B by number", "", "quick 7 ctx 3 5 ok", "dual=1 sel=A pos=3 bpos=5 screen=home", 6, false },
-	{ "11 dual watch: again with the last B", "quick 7 ctx 3 5 ok back back", "quick 7", "dual=1 sel=A", 2, false },
+	{ "11 dual watch: again with the last B", "quick 7 ctx 3 5 ok dualkey", "quick 7", "dual=1 sel=A", 2, false },
 	{ "11 dual watch: B in another zone", "", "quick 7 ctx 1 zone+", "dual=1 sel=B bzone=1 screen=home", 5, false },
 	{ "11 dual watch: B on the VFO", "", "quick 7 ctx 1 vfokey", "dual=1 bvfo=1 sel=B", 5, false },
 	{ "11 dual watch: talk on B from #", "quick 7 ctx 3 5 ok", "ctx 1", "dual=1 sel=B uipos=5", 2, false },
 	{ "11 dual watch: the A/B key", "quick 7 ctx 3 5 ok", "abkey", "dual=1 sel=B", 1, false },
 	{ "11 dual watch: PTT keeps it on", "quick 7 ctx 3 5 ok ctx 1", "pttdown wait:1000 pttup wait:1000", "dual=1 sel=B pos=5", 2, false },
 	{ "11 dual watch: Up moves the selected", "quick 7 ctx 3 5 ok", "up", "dual=1 sel=A pos=4", 1, false },
-	{ "11 dual watch: stop stays on B", "quick 7 ctx 3 5 ok ctx 1", "back back", "dual=0 pos=5", 2, false },
-	// One Back press says how to stop it; it goes on. A second one later is a first press again
-	{ "11 dual watch: one Back keeps it", "quick 7 ctx 3 5 ok", "back", "dual=1 toast=Press_Back_again", 1, false },
-	{ "11 dual watch: Back, later Back", "quick 7 ctx 3 5 ok", "back wait:2500 back", "dual=1 toast=Press_Back_again", 2,
+	{ "11 dual watch: stop stays on B", "quick 7 ctx 3 5 ok ctx 1", "dualkey", "dual=0 pos=5", 1, false },
+	// Capsule: Back on the dual watch Home is A/B (the dual watch key stops it), each press the other channel
+	{ "11 dual watch: Back is A/B", "quick 7 ctx 3 5 ok", "back", "dual=1 sel=B toast=Talking_on_B", 1, false },
+	{ "11 dual watch: Back, later Back", "quick 7 ctx 3 5 ok", "back wait:2500 back", "dual=1 sel=A toast=Talking_on_A", 2,
 	  false },
 	// Back clears the selected channel's changes first, then asks
 	{ "11 dual watch: Back undoes changes first", "quick 7 ctx 3 5 ok quick 2 back", "back", "dual=1 temporary=0 toast=Changes_undone",
@@ -397,9 +397,9 @@ static const flow_t flows[] = {
 	  "rxa:9991234,91,g wait:300 rxb:9997777,3100,g wait:300 rxaend wait:300", "dual=1 rx=B calls=1 last=A", 0, false },
 	{ "11 dual watch, two receivers: talk on B", "receivers:2 quick 7 ctx 3 5 ok rxb:9997777,3100,g wait:300 rxbend",
 	  "ctx 1", "dual=1 sel=B last=B uipos=5", 2, false },
-	{ "11 dual watch: long SK2", "quick 7 ctx 3 5 ok back back", "long:user2", "dual=1 sel=A bpos=5", 1, false },
+	{ "11 dual watch: long SK2", "quick 7 ctx 3 5 ok dualkey", "long:user2", "dual=1 sel=A bpos=5", 1, false },
 	{ "11 dual watch: Tools > Scan, a zone scan instead", "quick 7 ctx 3 5 ok", "ok 6 1", "dual=0 scanning=1", 3, false },
-	{ "11 dual watch: the last B after power off", "quick 7 ctx 3 5 ok back back reboot", "quick 7", "dual=1 sel=A bpos=5",
+	{ "11 dual watch: the last B after power off", "quick 7 ctx 3 5 ok dualkey reboot", "quick 7", "dual=1 sel=A bpos=5",
 	  2, false },
 	// Each pane names its own mode (the strip names the selected one's), every mode the build runs: a VFO pane says
 	// "VFO <mode>", a call without a caller to name says what came in. AM where an FM channel or the VFO is in the
@@ -531,13 +531,13 @@ static const flow_t flows[] = {
 	{ "11 dual watch: digits on B the VFO, receiver on A", "quick 7 ctx 1 vfokey wait:3000 tune:a", "1 4",
 	  "dual=1 sel=B bvfo=1 entry=14", 2, false },
 	// Stopped with B selected, the radio stays on B: the next start keeps the pair (A the channel it is on)
-	{ "11 dual watch: again after a stop on B", "quick 7 ctx 1 back back", "quick 7", "dual=1 sel=A apos=4 bpos=3", 2,
+	{ "11 dual watch: again after a stop on B", "quick 7 ctx 1 dualkey", "quick 7", "dual=1 sel=A apos=4 bpos=3", 2,
 	  false },
-	{ "11 dual watch: again after a stop on B and power off", "quick 7 ctx 1 back back reboot", "quick 7",
+	{ "11 dual watch: again after a stop on B and power off", "quick 7 ctx 1 dualkey reboot", "quick 7",
 	  "dual=1 sel=A apos=4 bpos=3", 2, false },
-	{ "11 dual watch: again on the last B's channel", "quick 7 back back up", "quick 7", "dual=1 sel=A apos=4 bpos=3", 2,
+	{ "11 dual watch: again on the last B's channel", "quick 7 dualkey up", "quick 7", "dual=1 sel=A apos=4 bpos=3", 2,
 	  false },
-	{ "11 dual watch key on and off", "quick 7 ctx 3 5 ok back back", "dualkey", "dual=1", 1, false },
+	{ "11 dual watch key on and off", "quick 7 ctx 3 5 ok dualkey", "dualkey", "dual=1", 1, false },
 	// Changes and requests act on the selected channel wherever the receiver is, and stay with it over hops
 	{ "11 dual watch: power goes to the selected", "quick 7 ctx 3 5 ok tune:b", "quick 2 back", "dual=1 sel=A pos=3 temporary=1",
 	  3, false },
@@ -612,7 +612,7 @@ static const flow_t flows[] = {
 	  false },
 	{ "11 dual watch: back with B selected", "quick 7 ctx 3 5 ok ctx 1 reboot wait:1000", "", "dual=1 sel=B apos=3 bpos=5",
 	  0, false },
-	{ "11 dual watch: off stays off", "quick 7 ctx 3 5 ok back back reboot wait:1000", "", "dual=0", 0, false },
+	{ "11 dual watch: off stays off", "quick 7 ctx 3 5 ok dualkey reboot wait:1000", "", "dual=0", 0, false },
 	// The VFO key and Copy to VFO act on the selected channel
 	{ "11 dual watch: VFO key", "quick 7 ctx 3 5 ok", "vfokey", "dual=1 sel=A avfo=1 bpos=5", 1, false },
 	{ "11 dual watch: VFO key back", "quick 7 ctx 3 5 ok vfokey", "vfokey", "dual=1 sel=A avfo=0 apos=3 bpos=5", 1, false },
@@ -1422,7 +1422,7 @@ static const flow_t flows_k[] = {
 	// selected channel
 	{ "11 dual watch: SK2 pressed is A/B", "quick 7 ctx 3 5 ok", "sk2", "dual=1 sel=B", 1, false },
 		{ "11 dual watch: SK2 pressed with the watch off", "", "sk2", "dual=0 toast=Turn_on_dual_watch_first", 1, false },
-		{ "11 dual watch: SK2 held starts it", "quick 7 ctx 3 5 ok back back", "long:sk2", "dual=1 sel=A bpos=5", 1, false },
+		{ "11 dual watch: SK2 held starts it", "quick 7 ctx 3 5 ok dualkey", "long:sk2", "dual=1 sel=A bpos=5", 1, false },
 		{ "11 dual watch: SK2 held stops it", "quick 7 ctx 3 5 ok", "long:sk2", "dual=0", 1, false },
 		{ "11 dual watch: P2 moves the selected", "quick 7 ctx 3 5 ok", "user4", "dual=1 azone=1", 1, false },
 		{ "11 dual watch: P1 moves the selected", "quick 7 ctx 3 5 ok", "user1", "dual=1 azone=2", 1, false },

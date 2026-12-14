@@ -1,0 +1,293 @@
+diff --git a/boards/dm32/board.c b/boards/dm32/board.c
+index adfcc04..19704b8 100644
+--- a/boards/dm32/board.c
++++ b/boards/dm32/board.c
+@@ -79,8 +79,9 @@ static const keymap_entry_t keymap[] = {
+ 	{ KEY_7, ACT_DIGIT_7, ACT_DIGIT_7, false, false, 0 },
+ 	{ KEY_8, ACT_DIGIT_8, ACT_DIGIT_8, false, false, 0 },
+ 	{ KEY_9, ACT_DIGIT_9, ACT_DIGIT_9, false, false, 0 },
+-	{ KEY_SK1, ACT_MONITOR, ACT_MONITOR, true, false, 0 },
+-	{ KEY_SK2, ACT_AB, ACT_USER_2, false, false, 0 },
++	// Capsule's side keys: SK1 scans, held it goes to broadcast FM and held again back; SK2 turns dual watch on and off
++	{ KEY_SK1, ACT_SCAN, ACT_BCAST_TOGGLE, false, false, 0 },
++	{ KEY_SK2, ACT_DUAL_WATCH, ACT_USER_2, false, false, 0 },
+ 	{ KEY_PTT, ACT_PTT, ACT_PTT, true, false, 0 },
+ };
+ 
+diff --git a/core/ui/custom_ui.inc b/core/ui/custom_ui.inc
+index 03abb1d..edd7495 100644
+--- a/core/ui/custom_ui.inc
++++ b/core/ui/custom_ui.inc
+@@ -977,7 +977,7 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+ 		sb_str(&b, "  ");
+ 	}
+ 	sb_freq(&b, hz);
+-	sb_str(&b, " mHz");
++	sb_str(&b, " MHz");
+ 
+ 	int sq_y = my + mh - 16;
+ 	if (tx && !data) {
+diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
+index 9ee0b1b..d981fa7 100644
+--- a/core/ui/ui_app.c
++++ b/core/ui/ui_app.c
+@@ -24,6 +24,7 @@
+ #include "i18n.h"
+ #include "input/input.h"
+ #include "radio/radio_am.h"
++#include "radio/radio_bcast.h"
+ #include "radio/scan.h"
+ #include "radio/tones.h"
+ #include "config.h"
+@@ -1157,6 +1158,103 @@ static void vfo_key(void)
+ 	ui_toast(was ? TR(VFO_TOAST_BACK_TO_CHANNELS, "Back to channels") : "VFO");
+ }
+ 
++#if CONFIG_BCAST_FM && (CONFIG_VFO_FM || CONFIG_VFO_DMR)
++// Capsule: the broadcast FM key (ACT_BCAST_TOGGLE, the DM-32UV's held SK1). Held: the VFO on broadcast FM (the last
++// station, 101.1 MHz at first), dual watch and scan stopped. Held again: back to what was on before, the channel or
++// the VFO with its frequency, offset and mode, and dual watch. The radio takes requests in turn and the view follows
++// a moment later, so each half waits for the view (bcast_key_tick)
++#define BCAST_KEY_FIRST_HZ	101100000u
++#define BCAST_KEY_WAIT_MS	3000u
++static struct {
++	uint8_t state;		// BK_*
++	bool vfo, dual, am;	// before: in the VFO, dual watch on, the VFO's AM
++	uint8_t mode;		// the VFO's mode before
++	uint32_t hz, tx;	// the VFO's frequencies before
++	uint32_t station;	// the last broadcast station
++	uint32_t since;
++} bcast_key;
++enum { BK_IDLE, BK_ENTERING, BK_ON, BK_REDUAL };
++
++static void bcast_key_tune(void)
++{
++	bcast_key.hz = view->ch.rx_hz;
++	bcast_key.tx = view->ch.tx_hz;
++	bcast_key.mode = view->ch.mode;
++	bcast_key.am = view->vfo_am;
++	if (view->ch.mode != RADIO_MODE_FM || view->vfo_am)
++		ui_svc_vfo_mode(RADIO_MODE_FM, VFO_VARIANT_DEFAULT);
++	uint32_t hz = bcast_key.station != 0 && radio_bcast_band(bcast_key.station) ? bcast_key.station :
++		      BCAST_KEY_FIRST_HZ;
++	radio_req_vfo_set(hz);
++	bcast_key.state = BK_ON;
++	ui_toast(TR(HOME_CHIP_BROADCAST_FM, "Broadcast FM"));
++}
++
++static void bcast_key_press(void)
++{
++	if (!radio_bcast_capable()) {
++		ui_toast(TR(WHY_NOT_IN_BUILD, "Not in this build"));
++		return;
++	}
++	if (view->state == RS_TX)
++		return;
++	if (!view->bcast) {
++		// on: remember what is on, then the VFO on the station
++		bcast_key.vfo = view->vfo;
++		bcast_key.dual = false;
++#if CONFIG_DUAL_WATCH
++		if (ui_st.dual.on) {
++			bcast_key.dual = true;
++			ui_dual_stop();
++		}
++#endif
++		if (ui_st.scanning) {
++			ui_svc_scan(false);
++			ui_st.scanning = false;
++		}
++		ui_go_home();
++		if (view->vfo && !bcast_key.dual) {
++			bcast_key_tune();
++		} else {
++			radio_req_vfo(true);
++			bcast_key.state = BK_ENTERING;
++			bcast_key.since = now;
++		}
++		return;
++	}
++	// off: the station kept for next time, then back
++	bcast_key.station = view->ch.rx_hz;
++	if (bcast_key.state == BK_ON) {
++		radio_req_vfo_set(bcast_key.hz);
++		radio_req_vfo_tx(bcast_key.tx);
++		if (bcast_key.mode != RADIO_MODE_FM || bcast_key.am)
++			ui_svc_vfo_mode(bcast_key.mode, bcast_key.am ? VFO_VARIANT_AM : VFO_VARIANT_DEFAULT);
++	}
++	bool to_vfo = bcast_key.state == BK_ON && bcast_key.vfo;
++	if (!to_vfo)
++		radio_req_vfo(false);
++	ui_toast(to_vfo ? "VFO" : TR(VFO_TOAST_BACK_TO_CHANNELS, "Back to channels"));
++	bcast_key.state = bcast_key.state == BK_ON && bcast_key.dual ? BK_REDUAL : BK_IDLE;
++	bcast_key.since = now;
++}
++
++static void bcast_key_tick(const radio_view_t *v)
++{
++	if (bcast_key.state == BK_ENTERING && v->vfo && v->state != RS_TX) {
++		bcast_key_tune();
++	} else if (bcast_key.state == BK_REDUAL && !v->bcast && v->vfo == bcast_key.vfo) {
++		bcast_key.state = BK_IDLE;
++#if CONFIG_DUAL_WATCH
++		if (!ui_st.dual.on)
++			ui_dual_key();
++#endif
++	} else if ((bcast_key.state == BK_ENTERING || bcast_key.state == BK_REDUAL) &&
++		   now - bcast_key.since > BCAST_KEY_WAIT_MS) {
++		bcast_key.state = BK_IDLE;	// the radio didn't follow (no VFO, transmitting): nothing more to do
++	}
++}
++#endif
++
+ void ui_scan_toggle(void)
+ {
+ #if CONFIG_DUAL_WATCH
+@@ -3012,6 +3110,11 @@ void ui_app_key(const input_event_t *ev)
+ 		case ACT_SCAN:
+ 			ui_scan_toggle();
+ 			return;
++#if CONFIG_BCAST_FM && (CONFIG_VFO_FM || CONFIG_VFO_DMR)
++		case ACT_BCAST_TOGGLE:
++			bcast_key_press();
++			return;
++#endif
+ 		case ACT_SCAN_SKIP:
+ 			scan_skip_key();
+ 			return;
+@@ -3513,6 +3616,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ 		set_locked(true);
+ 	}
+ 	use_tick(v);
++#if CONFIG_BCAST_FM && (CONFIG_VFO_FM || CONFIG_VFO_DMR)
++	bcast_key_tick(v);
++#endif
+ #if CONFIG_APRS_RX
+ 	extern void ui_aprs_scope_tick(uint32_t now_ms);
+ 	ui_aprs_scope_tick(now_ms);
+diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
+index 86410a7..d057f4b 100644
+--- a/core/ui/ui_menus.c
++++ b/core/ui/ui_menus.c
+@@ -9803,12 +9803,39 @@ static const set_item_t *set_item_at(uint16_t i)
+ 
+ #if CONFIG_KEY_ASSIGN
+ // A home key left at Default (P1, P2: board.home_keys) does on Home what its arrow does there: the zone. Say that
+-// instead of "Default". NULL for any other key or value
++// instead of "Default"; a side key at Default, its default. NULL for any other key or value
+ static const char *home_key_default(uint8_t id, int32_t v)
+ {
+ 	uint8_t k = (uint8_t)(id - UI_SET_KEY_FIRST);
+-	if (v != KEYFN_DEFAULT || id < UI_SET_KEY_FIRST || id > UI_SET_KEY_LAST || k / 2u < board.side_key_count ||
+-	    k / 2u >= board.side_key_count + board.home_key_count)
++	if (v != KEYFN_DEFAULT || id < UI_SET_KEY_FIRST || id > UI_SET_KEY_LAST)
++		return NULL;
++	// Capsule: a side key left at Default says what its default is (the board's key map)
++	if (k / 2u < board.side_key_count) {
++		for (uint8_t i = 0; i < board.keymap_len; i++) {
++			if (board.keymap[i].bit != board.side_keys[k / 2u])
++				continue;
++			switch ((k & 1u) ? board.keymap[i].long_action : board.keymap[i].short_action) {
++			case ACT_SCAN:
++				return TR(WORD_SCAN, "Scan");
++			case ACT_MONITOR:
++				return TR(KEYFN_VALUE_MONITOR, "Monitor");
++			case ACT_MONITOR_TOGGLE:
++				return TR(KEYFN_VALUE_MONITOR_TOGGLE, "Monitor toggle");
++			case ACT_BCAST_TOGGLE:
++				return TR(HOME_CHIP_BROADCAST_FM, "Broadcast FM");
++#if CONFIG_DUAL_WATCH
++			case ACT_DUAL_WATCH:
++				return TR(WORD_DUAL_WATCH, "Dual watch");
++			case ACT_USER_2:	// the long SK2 (ui_app.c)
++				return (k & 1u) ? TR(WORD_DUAL_WATCH, "Dual watch") : NULL;
++#endif
++			default:
++				return NULL;
++			}
++		}
++		return NULL;
++	}
++	if (k / 2u >= board.side_key_count + board.home_key_count)
+ 		return NULL;
+ 	uint8_t bit = board.home_keys[k / 2u - board.side_key_count];
+ 	for (uint8_t i = 0; i < board.keymap_len; i++) {
+diff --git a/docs/user/23-radios.md b/docs/user/23-radios.md
+index 87dada2..6226f99 100644
+--- a/docs/user/23-radios.md
++++ b/docs/user/23-radios.md
+@@ -33,9 +33,12 @@ The manual names keys by the job they do. Each radio puts those jobs on its own
+ | **\*** | Quick settings / lock or unlock the keys | **\*** | **\*** | **\*** | **\*** | P1 | **\*** |
+ | **#** | Actions / Recent | **#** | **#** | **#** | **#** | P2 | **#** |
+ | **0** to **9** | Number keys | Number keys | Number keys | Number keys | Number keys | None | Number keys |
+-| **Monitor** | FM: squelch open while held. DMR: digital monitor on / off | SK1 | SK1 | SK1 | SK1 | P3 | SK1 |
++| **Monitor** | FM: squelch open while held. DMR: digital monitor on / off | SK1 | SK1 | SK1 | None | P3 | SK1 |
++| **Scan** | Scan on / off | None | None | None | SK1 | None | None |
++| **Broadcast FM** | The VFO on broadcast FM; held again, back to the channel or VFO from before | None | None | None | Hold SK1 | None | None |
+ | **Talk target** | Talk target picker | Hold **#** | Hold **#** | Hold **#** | Hold **#** | Hold **P2** | Hold **#** |
+-| **A/B** | Dual watch: the other channel / dual watch on or off | SK2 | SK2 | SK2 | SK2 | TONE/T.SEL | A/B key, SK2 |
++| **A/B** | Dual watch: the other channel / dual watch on or off | SK2 | SK2 | SK2 | Left, Right on the dual watch Home | TONE/T.SEL | A/B key, SK2 |
++| **Dual watch** | Dual watch on / off | Hold SK2 | Hold SK2 | Hold SK2 | SK2 | Hold TONE/T.SEL | Hold A/B key, hold SK2 |
+ | **Power level** | Next power level / emergency (held 1.5 s) | SK3 | None | None | None | None | None |
+ | **Previous zone**, **Next zone** | Step the zone on Home | P1, P2 | None | None | P1, P2 | None | Left, Right |
+ | **VFO** | Between the channel and the VFO / copy the channel to the VFO | None | None | None | None | None | VFO/MR key |
+@@ -84,11 +87,12 @@ yet, and the core doesn't use them.
+ | DM-1701 | Pseudo, one receiver. The core's alternation between two channels of one zone is checked on air; the new dual watch (any zone, the VFO, the screens) is not yet | **\***, **7**, or hold **SK2** | **SK2** (a press), **#**, **1** |
+ | MD-380 | Pseudo, one receiver. Not checked on air | **\***, **7**, or hold **SK2** | **SK2** (a press), **#**, **1** |
+ | MD-UV380 | Pseudo, one receiver (one AT1846S for both bands). Not checked on air | **\***, **7**, or hold **SK2** | **SK2** (a press), **#**, **1** |
+-| DM-32UV | Pseudo, one receiver. Not checked on air (scan isn't checked on this radio yet) | **\***, **7**, or hold **SK2** | **SK2** (a press), **Left** / **Right** |
++| DM-32UV | Pseudo, one receiver. Not checked on air (scan isn't checked on this radio yet) | **SK2**, **\***, **7** | **Left** / **Right** |
+ | DB25-D PRO | Pseudo, one receiver. Not checked on air. Its second BK4819 chip is a local oscillator for the receive chain, not a second receiver | Hold the **TONE/T.SEL** key | A press of **TONE/T.SEL** |
+ | DM-1801 Pro | Pseudo, one receiver. Not checked on air | Hold the **A/B** key, **\***, **7**, or hold **SK2** | The **A/B** key or **SK2** (a press), **Left** / **Right** |
+ 
+-Holding **SK2** is dual watch on every radio that has an SK2, and on the DB25-D PRO holding the tone key is. A press of
++Capsule: on the DM-32UV a press of **SK2** starts and stops dual watch. On the other radios holding **SK2** is dual
++watch, and on the DB25-D PRO holding the tone key is. A press of
+ **SK2** (the tone key on the DB25-D PRO) switches A / B, and with dual watch off says "Turn on dual watch first". The
+ DM-1801 Pro's A/B key does both: a press switches A / B, a hold starts and stops dual watch. On it the zones are on **Left** / **Right**, or in the Zones menu.
+ 
+@@ -422,8 +426,8 @@ To send [DTMF](08-fm.md#touch-tones-dtmf) A, B, C or D, hold **PTT** on FM and p
+ | Red Back key | **Back** |
+ | Up, Down | **Up**, **Down** |
+ | P1, P2 (left and right on the 4-way key) | On Home, press or hold: **Previous zone**, **Next zone**, or what Settings > Keys sets for them. Left and right in the menus |
+-| SK1 (the side key below **PTT**) | **Monitor**. Held with **PTT** at power-on, it starts the bootloader |
+-| SK2 | **A/B** |
++| SK1 (the side key below **PTT**) | **Scan**. Held: **Broadcast FM**, held again back to the channel or VFO from before. Held with **PTT** at power-on, it starts the bootloader |
++| SK2 | **Dual watch** on / off |
+ | **PTT** | **PTT** |
+ | Channel knob | Channel knob |
+ 
+diff --git a/hal/hal_input.h b/hal/hal_input.h
+index 7c026d9..cc4a07d 100644
+--- a/hal/hal_input.h
++++ b/hal/hal_input.h
+@@ -35,6 +35,7 @@ typedef enum {
+ 	ACT_MONITOR_TOGGLE,	// latch FM monitor or toggle digital monitor
+ 	ACT_DGID_UP,		// YSF: the next DG-ID (a side key function, CONFIG_YSF)
+ 	ACT_DGID_DOWN,		// YSF: the previous DG-ID
++	ACT_BCAST_TOGGLE,	// Capsule: broadcast FM in the VFO, and back to what was on before (the DM-32UV's held SK1)
+ 	ACT_COUNT
+ } input_action_t;
+ 
+diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
+index ff1dd66..53c1053 100644
+--- a/tests/host/sim/ui_sim.c
++++ b/tests/host/sim/ui_sim.c
+@@ -3273,6 +3273,7 @@ static const struct { const char *name; uint8_t action; } keys[] = {
+ 	{ "vfokey", ACT_VFO_TOGGLE },		// a VFO/MR key in the board's key map, or a side key set to VFO/Channel
+ 	{ "labelkey", ACT_TALK_LABEL },
+ 	{ "skipkey", ACT_SCAN_SKIP }, { "monkey", ACT_MONITOR_TOGGLE },
++	{ "bcastkey", ACT_BCAST_TOGGLE },	// Capsule: the DM-32UV's held SK1
+ #if CONFIG_YSF
+ 	{ "dgid+", ACT_DGID_UP }, { "dgid-", ACT_DGID_DOWN },	// side keys set to DG-ID up / down
+ #endif
+@@ -3285,7 +3286,8 @@ static bool on_map(uint8_t action, bool lng)
+ {
+ 	if ((action >= ACT_POWER && action <= ACT_VOLUME) || action == ACT_VFO_TOGGLE || action == ACT_DUAL_WATCH ||
+ 	    action == ACT_AB || action == ACT_TALK_TARGET || action == ACT_TALK_LABEL || action == ACT_DMR_REPLAY ||
+-	    action == ACT_SCAN_SKIP || action == ACT_MONITOR_TOGGLE || action == ACT_DGID_UP || action == ACT_DGID_DOWN)
++	    action == ACT_SCAN_SKIP || action == ACT_MONITOR_TOGGLE || action == ACT_DGID_UP || action == ACT_DGID_DOWN ||
++	    action == ACT_BCAST_TOGGLE)
+ 		// any side key can be set to send these; the few-key map has none, but a radio with side keys and no QUICK key
+ 		// is the case the key lock needs on it
+ 		return board.side_key_count != 0 || cur_map == SIM_MAP_F;

@@ -5373,16 +5373,6 @@ msgid "Release PTT to stop"
 msgstr "Suelta PTT para parar"
 
 #: core/ui/ui_screens.c
-msgctxt "CALL_CHIP_LATE"
-msgid " late"
-msgstr " tarde"
-
-#: core/ui/ui_screens.c
-msgctxt "CALL_CHIP_EMERGENCY"
-msgid " EMERGENCY"
-msgstr " EMERGENCIA"
-
-#: core/ui/ui_screens.c
 msgctxt "CALL_WHY_ENCRYPTED"
 msgid "Encrypted: not played"
 msgstr "Encriptada: no se oye"
@@ -5393,9 +5383,19 @@ msgid "Other TG: not played"
 msgstr "Otro TG: no se oye"
 
 #: core/ui/ui_screens.c
+msgctxt "CALL_CHIP_EMERGENCY"
+msgid " EMERGENCY"
+msgstr " EMERGENCIA"
+
+#: core/ui/ui_screens.c
 msgctxt "CALL_HINT_MON_DMON"
 msgid "MON: digital monitor"
 msgstr "MON: monitor digital"
+
+#: core/ui/ui_screens.c
+msgctxt "CALL_CHIP_LATE"
+msgid " late"
+msgstr " tarde"
 
 #: core/ui/ui_screens.c
 msgctxt "ACTIVITY_STATE_SQUELCH_OPEN"
@@ -5523,29 +5523,29 @@ msgid ", muted"
 msgstr ", mudo"
 
 #: core/ui/ui_screens.c
-msgctxt "DUAL_HINT_BACK_TO_B"
-msgid "{# 1 back to B  Back stop|# 1 back to B}"
-msgstr "{# 1 volver a B  Atrás parar|# 1 volver a B}"
+msgctxt "DUAL_HINT_BACK_TO_B_AB"
+msgid "{# 1 back to B  Back A/B|# 1 back to B}"
+msgstr ""
 
 #: core/ui/ui_screens.c
-msgctxt "DUAL_HINT_BACK_TO_A"
-msgid "{# 1 back to A  Back stop|# 1 back to A}"
-msgstr "{# 1 volver a A  Atrás parar|# 1 volver a A}"
+msgctxt "DUAL_HINT_BACK_TO_A_AB"
+msgid "{# 1 back to A  Back A/B|# 1 back to A}"
+msgstr ""
 
 #: core/ui/ui_screens.c
-msgctxt "DUAL_HINT_TALK_ON_B"
-msgid "{# 1 talk on B  Back stop|# 1 talk on B}"
-msgstr "{# 1 hablar en B  Atrás parar|# 1 hablar en B}"
+msgctxt "DUAL_HINT_TALK_ON_B_AB"
+msgid "{# 1 talk on B  Back A/B|# 1 talk on B}"
+msgstr ""
 
 #: core/ui/ui_screens.c
-msgctxt "DUAL_HINT_TALK_ON_A"
-msgid "{# 1 talk on A  Back stop|# 1 talk on A}"
-msgstr "{# 1 hablar en A  Atrás parar|# 1 hablar en A}"
+msgctxt "DUAL_HINT_TALK_ON_A_AB"
+msgid "{# 1 talk on A  Back A/B|# 1 talk on A}"
+msgstr ""
 
 #: core/ui/ui_screens.c
-msgctxt "DUAL_HINT_OPTIONS"
-msgid "# options  Back stop"
-msgstr "# opciones  Atrás parar"
+msgctxt "DUAL_HINT_OPTIONS_AB"
+msgid "# options  Back A/B"
+msgstr ""
 
 #: core/ui/ui_screens.c
 msgctxt "BANNER_HINT_OPEN"
