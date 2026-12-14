@@ -134,7 +134,9 @@ static uint8_t backlight_target(uint32_t now)
 	if (since_radio < idle)
 		idle = since_radio;
 	// Dim and off times from the radio's settings (Display > Backlight Dim/Off), dimmer on a low battery
-	return radio_backlight_pct(brightness(), idle);
+	uint8_t pct = radio_backlight_pct(brightness(), idle);
+	uint8_t clock = ui_app_clock_backlight(now);	// Capsule big clock: dimmed, then off
+	return clock < pct ? clock : pct;
 }
 
 const char *ui_screen_name(void)

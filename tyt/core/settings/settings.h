@@ -268,7 +268,7 @@ typedef struct {
 	uint8_t night_style;
 	uint8_t capsule_flags;		// Capsule: SETTINGS_CAPSULE_* bits (appended: 0, the defaults)
 	int8_t clock_utc_offset;	// Capsule big clock: hours from UTC (Settings > Display > Clock offset)
-	uint8_t reserved12[1];
+	uint8_t clock_off;		// Capsule big clock: screen off after it shows, 0 10 min, 1 5, 2 20, 3 30, 4 never
 } settings_t;
 
 // settings_t.capsule_flags

@@ -477,6 +477,7 @@ typedef enum {
 	UI_SET_ZONE_STYLE,	// Capsule: the zone in use's own Visual style, 0 none (the saved one), n: UI_STYLE_* n - 1
 	UI_SET_BIG_CLOCK,	// Capsule: Home's big clock after a minute untouched, 0 off (the default), 1 12-hour, 2 24-hour
 	UI_SET_CLOCK_OFFSET,	// Capsule: the big clock's hours from UTC, -12..14
+	UI_SET_CLOCK_OFF,	// Capsule: minutes the big clock shows (dimmed) before the screen goes off, 0 never
 	UI_SET_COUNT
 } ui_setting_t;
 
@@ -575,6 +576,8 @@ bool ui_svc_ab_key(void);
 uint8_t ui_svc_zone_style(const char *name);
 bool ui_svc_zone_style_set(const char *name, uint8_t style);
 const char *ui_zone_style_zone(void);
-uint8_t ui_zone_style_now(void);	// the zone in use's style as the UI last read or set it
+uint8_t ui_zone_style_now(void);
+// Every zone back to the Visual style: all zone styles removed (written by the storage job)
+bool ui_svc_zone_styles_clear(void);	// the zone in use's style as the UI last read or set it
 
 #endif

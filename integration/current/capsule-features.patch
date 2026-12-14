@@ -25,7 +25,7 @@ index fd7ba7f..1dde9d3 100644
  static settings_t live;			// under the quick lock
  static settings_t saved;		// what the newest record holds (or the defaults)
 diff --git a/core/settings/settings.h b/core/settings/settings.h
-index 8075d25..f939dd0 100644
+index 8075d25..7ab7cd8 100644
 --- a/core/settings/settings.h
 +++ b/core/settings/settings.h
 @@ -277,8 +277,19 @@ typedef struct {
@@ -37,7 +37,7 @@ index 8075d25..f939dd0 100644
 +	uint8_t night_style;
 +	uint8_t capsule_flags;
 +	int8_t clock_utc_offset;	// Capsule big clock: hours from UTC (Settings > Display > Clock offset)
-+	uint8_t capsule_reserved[1];
++	uint8_t clock_off;		// Capsule big clock: screen off after it shows, 0 10 min, 1 5, 2 20, 3 30, 4 never
  } settings_t;
  
 +// settings_t.capsule_flags
@@ -212,10 +212,21 @@ index edd7495..1f7094a 100644
  	if (s->dual.on)
  		return false;	// the stock Home hands dual watch to ui_draw_home_dual, which this style also draws
 diff --git a/core/ui/ui.c b/core/ui/ui.c
-index e22b688..5056274 100644
+index e22b688..0a74950 100644
 --- a/core/ui/ui.c
 +++ b/core/ui/ui.c
-@@ -116,7 +116,7 @@ static void ui_task(void *arg)
+@@ -81,7 +81,9 @@ static uint8_t backlight_target(uint32_t now)
+ 	else if (since_radio < idle)
+ 		idle = since_radio;
+ 	// Dim and off times from the radio's settings (Display > Backlight Dim/Off), dimmer on a low battery
+-	return radio_backlight_pct(ui_app_brightness(), idle);
++	uint8_t pct = radio_backlight_pct(ui_app_brightness(), idle);
++	uint8_t clock = ui_app_clock_backlight(now);	// Capsule big clock: dimmed, then off
++	return clock < pct ? clock : pct;
+ }
+ 
+ const char *ui_screen_name(void)
+@@ -116,7 +118,7 @@ static void ui_task(void *arg)
  
  	if (have_fb) {
  #if CONFIG_UI_KAWAII
@@ -225,7 +236,7 @@ index e22b688..5056274 100644
  #if CONFIG_UI_COLOR
  		ui_theme_set((uint8_t)ui_svc_setting_get(UI_SET_THEME));
 diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
-index d981fa7..13118d1 100644
+index d981fa7..8f4c0c1 100644
 --- a/core/ui/ui_app.c
 +++ b/core/ui/ui_app.c
 @@ -67,6 +67,11 @@ static const radio_view_t *view;
@@ -311,7 +322,7 @@ index d981fa7..13118d1 100644
  				// Custom style: SK2 changes the mode (the VFO's; a stored channel has its own)
  				if (view->vfo)
  					vfo_mode_next();
-@@ -3398,6 +3421,315 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
+@@ -3398,6 +3421,330 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
  }
  #endif
  
@@ -450,6 +461,20 @@ index d981fa7..13118d1 100644
 +
 +bool ui_big_clock(void) { return clock_on; }
 +
++// The backlight while the clock shows (ui.c backlight_target takes the lower of this and its own): the lowest level,
++// and off once Clock screen off's minutes have gone by. 0xFF: no clock, no say
++static uint32_t clock_since_ms;
++
++uint8_t ui_app_clock_backlight(uint32_t t)
++{
++	if (!clock_on)
++		return 0xFFu;
++	int32_t mins = ui_svc_setting_get(UI_SET_CLOCK_OFF);
++	if (mins > 0 && t - clock_since_ms >= (uint32_t)mins * 60000u)
++		return 0;
++	return 10u;	// Brightness's lowest step
++}
++
 +static void clock_tick(const radio_view_t *v)
 +{
 +	bool quiet = v->state == RS_IDLE && sp == 0 && !ui_st.scanning && !ui_st.entry && ui_st.toast == NULL &&
@@ -459,6 +484,7 @@ index d981fa7..13118d1 100644
 +		dirty = true;
 +	} else if (!clock_on && quiet && lock_armed && now - last_key_ms >= BIG_CLOCK_MS) {
 +		clock_on = true;
++		clock_since_ms = now;
 +		dirty = true;
 +	}
 +}
@@ -627,7 +653,7 @@ index d981fa7..13118d1 100644
  bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  {
  	static uint32_t serial_seen;
-@@ -3420,6 +3752,8 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+@@ -3420,6 +3767,8 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  #endif
  	ui_svc_poll();
  	ui_svc_keys_poll();
@@ -636,7 +662,7 @@ index d981fa7..13118d1 100644
  #if CONFIG_ZONE_EDIT
  	ui_svc_zone_poll();
  #endif
-@@ -3674,6 +4008,10 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+@@ -3674,6 +4023,10 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  			if ((ui_svc_features() & UI_FEAT_GPS) && ui_svc_setting_get(UI_SET_GPS) != 0)
  				ui_st.gps_status = ui_svc_position(&pos) && pos.fix ? UI_GPS_FIX : UI_GPS_SEARCHING;
  		}
@@ -647,6 +673,19 @@ index d981fa7..13118d1 100644
  #endif
  		last_refresh = now;
  		dirty = true;
+diff --git a/core/ui/ui_app.h b/core/ui/ui_app.h
+index 838b30a..09e0ec5 100644
+--- a/core/ui/ui_app.h
++++ b/core/ui/ui_app.h
+@@ -22,6 +22,8 @@ void ui_app_draw(void);
+ // Backlight percent the user chose (Quick settings / Settings > Display); the dim and off times are the radio's
+ // settings (ui_svc_apply)
+ uint8_t ui_app_brightness(void);
++// Capsule big clock: the backlight it allows now (0xFF: no clock showing)
++uint8_t ui_app_clock_backlight(uint32_t now);
+ // CONFIG_BACKLIGHT_TEST: the percent the backlight tests hold the light at (the task writes no other), -1 when not held
+ int16_t ui_app_backlight_hold(void);
+ // The hold ended since the last call (then cleared): the task writes its own level again
 diff --git a/core/ui/ui_dual.c b/core/ui/ui_dual.c
 index 7c74eec..e7cb110 100644
 --- a/core/ui/ui_dual.c
@@ -661,7 +700,7 @@ index 7c74eec..e7cb110 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index d057f4b..fe32f2c 100644
+index d057f4b..35dc563 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
 @@ -112,14 +112,16 @@ void item_num_set(ui_item_t *it, uint16_t n)
@@ -1133,6 +1172,15 @@ index d057f4b..fe32f2c 100644
  // ======================= One channel's settings, edited in place (ui.md 2.1) =======================
  // Without CONFIG_CHANNEL_EDIT the rows are read only and OK goes to the channel
  
+@@ -9019,7 +9419,7 @@ static const ui_scr_def_t tone_scan_screen = {
+ typedef enum { ST_TOGGLE, ST_LIST, ST_NUMBER, ST_ACTION } set_type_t;
+ enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_CRASH, SA_LANGUAGE, SA_HARDWARE, SA_FIXED_POS, SA_DATA_SERVICES,
+        SA_BL_TEST, SA_PIN_CHANGE, SA_PIN_REMOVE, SA_PIN_CPS_SETUP, SA_PIN_CPS_ACCESS, SA_READ_PIN_SET, SA_READ_PIN_REMOVE, SA_SAVE_GPS_POS, SA_DSTAR_MESSAGE,
+-       SA_CHANNEL_KEY };
++       SA_CHANNEL_KEY, SA_ZONE_STYLES_RESET };
+ 
+ typedef struct {
+ 	tr_id_t name;			// TRN; TR_NONE for a key's row (set_name)
 @@ -9072,6 +9472,28 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
  	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
@@ -1162,7 +1210,7 @@ index d057f4b..fe32f2c 100644
  #endif
  static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
  	UI_THEME_BLACK_ORANGE };
-@@ -9288,6 +9710,11 @@ static const int16_t v_ptype[] = { 0, 1, 2 };	// dmrPrivacyType_t
+@@ -9288,6 +9710,14 @@ static const int16_t v_ptype[] = { 0, 1, 2 };	// dmrPrivacyType_t
  static const tr_id_t n_ptype[] = { TRN(VALUE_OFF, "Off"), TRX(VALUE_MOTOROLA, "Motorola"),
  	TRX(SET_VALUE_KEY_TYPE_ANYTONE, "Anytone") };
  
@@ -1171,25 +1219,46 @@ index d057f4b..fe32f2c 100644
 +static const tr_id_t n_big_clock[] = { TRN(VALUE_OFF, "Off"), TRN(SET_VALUE_CLOCK_12H, "12-hour"),
 +	TRN(SET_VALUE_CLOCK_24H, "24-hour") };
 +
++static const int16_t v_clock_off[] = { 5, 10, 20, 30, 0 };	// minutes, 0 never
++static const tr_id_t n_clock_off[] = { TRN(VALUE_5_MIN, "5 min"), TRN(VALUE_10_MIN, "10 min"), TRN(VALUE_20_MIN, "20 min"),
++	TRN(VALUE_30_MIN, "30 min"), TRN(VALUE_NEVER, "Never") };
  #define TOGGLE(nm, syn_, sid) { nm, syn_, ST_TOGGLE, sid, 0, { { 0, 1, 1, NULL } } }
  #define NUMBER(nm, syn_, sid, lo, hi, st, u) { nm, syn_, ST_NUMBER, sid, 0, { { lo, hi, st, u } } }
  #define LIST(nm, syn_, sid, v, nms) { nm, syn_, ST_LIST, sid, sizeof v / sizeof v[0], { .values = v, .names = nms } }
-@@ -9392,6 +9819,14 @@ static const set_item_t s_display[] = {
+@@ -9392,6 +9822,17 @@ static const set_item_t s_display[] = {
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home estilo", UI_SET_CLASSIC_STYLE,
  		v_style, n_style),
 +	LIST(TRN(SET_LABEL_NIGHT_STYLE, "Auto Night Style"), "night dark sunset evening dim", UI_SET_NIGHT_STYLE,
 +		v_night, n_night),
 +	LIST(TRN(SET_LABEL_ZONE_STYLE, "Zone style"), "zone color look own", UI_SET_ZONE_STYLE, v_night, n_zone_style),
++	ACTION(TRN(SET_LABEL_ZONE_STYLES_RESET, "Reset all zone styles"), "zone styles same clear", SA_ZONE_STYLES_RESET),
 +#endif
 +	TOGGLE(TRN(SET_LABEL_SIGNAL_REPORT, "Signal report"), "strength rssi s-meter after call", UI_SET_SIGNAL_REPORT),
 +	LIST(TRN(SET_LABEL_BIG_CLOCK, "Big clock"), "clock time idle desk", UI_SET_BIG_CLOCK, v_big_clock, n_big_clock),
 +	NUMBER(TRN(SET_LABEL_CLOCK_OFFSET, "Clock offset"), "time zone utc hours", UI_SET_CLOCK_OFFSET, -12, 14, 1, " h"),
++	LIST(TRN(SET_LABEL_CLOCK_OFF, "Clock screen off"), "clock backlight dark battery", UI_SET_CLOCK_OFF, v_clock_off,
++		n_clock_off),
 +#if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
  	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
-@@ -11043,6 +11478,10 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+@@ -10226,6 +10667,14 @@ static void group_select(uint16_t i, bool hold)
+ 		case SA_DIAG: ui_push(SCR_DIAG, 0); break;
+ #endif
+ 		case SA_FIRMWARE: ui_push(SCR_ABOUT, 0); break;
++		case SA_ZONE_STYLES_RESET:
++			if (ui_svc_zone_styles_clear()) {
++				ui_apply_setting(UI_SET_ZONE_STYLE, 0);
++				ui_toast(TR(TOAST_ZONE_STYLES_RESET, "All zones: Visual style"));
++			} else {
++				ui_toast(TR(TOAST_CANT_SAVE_NOW, "Couldn't save now: try again"));
++			}
++			break;
+ 		case SA_CODEPLUG: ui_push(SCR_INFO, INFO_CODEPLUG); break;
+ 		case SA_MY_RADIO: ui_push(SCR_DMR_ID, 0); break;
+ #if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
+@@ -11043,6 +11492,10 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
  	[SCR_MESSAGES] = &messages_screen, [SCR_MESSAGE] = &message_screen, [SCR_COMPOSE] = &compose_screen,
  	[SCR_MESSAGE_READ] = &message_read_screen,
  	[SCR_RECENT] = &recent_screen, [SCR_ZONES] = &channels_screen, [SCR_ZONE] = &zone_screen,
@@ -1278,10 +1347,10 @@ index 38086d4..0b843b4 100644
  bool ui_style_available(void);
  void ui_visual_style_set(uint8_t style);
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 5cb4d6b..98a5c7c 100644
+index 5cb4d6b..ce376d7 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
-@@ -513,6 +513,11 @@ typedef enum {
+@@ -513,6 +513,12 @@ typedef enum {
  	UI_SET_DIGITAL_BASS, UI_SET_DIGITAL_TREBLE,
  	UI_SET_DSTAR_TX_EQ,
  	UI_SET_POS_YSF_CALLS,
@@ -1290,10 +1359,11 @@ index 5cb4d6b..98a5c7c 100644
 +	UI_SET_ZONE_STYLE,	// Capsule: the zone in use's own Visual style, 0 none (the saved one), n: UI_STYLE_* n - 1
 +	UI_SET_BIG_CLOCK,	// Capsule: Home's big clock after a minute untouched, 0 off (the default), 1 12-hour, 2 24-hour
 +	UI_SET_CLOCK_OFFSET,	// Capsule: the big clock's hours from UTC, -12..14
++	UI_SET_CLOCK_OFF,	// Capsule: minutes the big clock shows (dimmed) before the screen goes off, 0 never
  	UI_SET_COUNT
  } ui_setting_t;
  
-@@ -610,5 +615,12 @@ void ui_svc_keys_poll(void);
+@@ -610,5 +616,14 @@ void ui_svc_keys_poll(void);
  uint8_t ui_svc_home_key(uint8_t action, uint8_t gesture, bool home);
  // Settings > Keys: value may go in the setting id's slot (a home key's role can't hold Monitor or Tone burst)
  bool ui_svc_key_offered(uint8_t id, int32_t value);
@@ -1303,14 +1373,16 @@ index 5cb4d6b..98a5c7c 100644
 +uint8_t ui_svc_zone_style(const char *name);
 +bool ui_svc_zone_style_set(const char *name, uint8_t style);
 +const char *ui_zone_style_zone(void);
-+uint8_t ui_zone_style_now(void);	// the zone in use's style as the UI last read or set it
++uint8_t ui_zone_style_now(void);
++// Every zone back to the Visual style: all zone styles removed (written by the storage job)
++bool ui_svc_zone_styles_clear(void);	// the zone in use's style as the UI last read or set it
  
  #endif
 diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
-index 2db1d81..a8de289 100644
+index 2db1d81..31732ed 100644
 --- a/core/ui/ui_svc_storage.c
 +++ b/core/ui/ui_svc_storage.c
-@@ -324,7 +324,21 @@ int32_t ui_svc_setting_get(uint8_t id)
+@@ -324,7 +324,24 @@ int32_t ui_svc_setting_get(uint8_t id)
  	case UI_SET_HOME_NAME_FIRST:
  		settings_read(&st);
  		return st.home_name_first == 1;
@@ -1326,13 +1398,16 @@ index 2db1d81..a8de289 100644
 +	case UI_SET_BIG_CLOCK:
 +		settings_read(&st);
 +		return (st.capsule_flags & SETTINGS_CAPSULE_CLOCK_MASK) >> SETTINGS_CAPSULE_CLOCK_SHIFT;
++	case UI_SET_CLOCK_OFF:
++		settings_read(&st);
++		{ static const uint8_t mins[] = { 10, 5, 20, 30, 0 }; return st.clock_off < 5u ? mins[st.clock_off] : 10; }
 +	case UI_SET_CLOCK_OFFSET:
 +		settings_read(&st);
 +		return st.clock_utc_offset >= -12 && st.clock_utc_offset <= 14 ? st.clock_utc_offset : 0;
  	case UI_SET_HOME_ZONE:
  	case UI_SET_HOME_COMPACT_DUAL:
  		settings_read(&st);
-@@ -594,6 +608,11 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+@@ -594,6 +611,11 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
  		st->home_name_first = value != 0;
  		settings_end(hal_millis());
  		return true;
@@ -1344,7 +1419,7 @@ index 2db1d81..a8de289 100644
  #endif
  	case UI_SET_HOME_ZONE:
  	case UI_SET_HOME_COMPACT_DUAL: {
-@@ -604,6 +623,26 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+@@ -604,6 +626,31 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
  		settings_end(hal_millis());
  		return true;
  	}
@@ -1352,6 +1427,11 @@ index 2db1d81..a8de289 100644
 +		st = settings_begin();
 +		st->capsule_flags = (uint8_t)((st->capsule_flags & ~SETTINGS_CAPSULE_CLOCK_MASK) |
 +					      ((uint8_t)(value >= 0 && value <= 2 ? value : 0) << SETTINGS_CAPSULE_CLOCK_SHIFT));
++		settings_end(hal_millis());
++		return true;
++	case UI_SET_CLOCK_OFF:
++		st = settings_begin();
++		st->clock_off = (uint8_t)(value == 5 ? 1 : value == 20 ? 2 : value == 30 ? 3 : value == 0 ? 4 : 0);
 +		settings_end(hal_millis());
 +		return true;
 +	case UI_SET_CLOCK_OFFSET:
@@ -1371,7 +1451,7 @@ index 2db1d81..a8de289 100644
  	case UI_SET_SCAN_CHANNEL_NUMBER:
  		st = settings_begin();
  		st->home_flags = (uint8_t)(value != 0 ? st->home_flags & ~SETTINGS_HOME_NO_SCAN_NUMBER :
-@@ -2138,3 +2177,81 @@ static bool key_set(uint8_t id, int32_t value)
+@@ -2138,3 +2185,103 @@ static bool key_set(uint8_t id, int32_t value)
  	return true;
  }
  #endif
@@ -1453,6 +1533,28 @@ index 2db1d81..a8de289 100644
 +	zs_style = style;
 +	return storage_job_post(zone_style_job, NULL);
 +}
++
++static void zone_styles_clear_job(void *ctx)
++{
++	(void)ctx;
++	static codeplug_kv_cursor_t c;
++	uint16_t key;
++	bool ok = true;
++	// one at a time from the start: a removal changes the area under a walk
++	for (int guard = 0; ok && guard < 0x100; guard++) {
++		codeplug_kv_begin(&c, ZS_LO, ZS_HI);
++		if (codeplug_kv_next(&c, &key, NULL, 0) < 0)
++			break;
++		ok = codeplug_kv_remove(key);
++	}
++	if (!ok)
++		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
++}
++
++bool ui_svc_zone_styles_clear(void)
++{
++	return !job_busy() && storage_job_post(zone_styles_clear_job, NULL);
++}
 diff --git a/docs/spec/settings-store.md b/docs/spec/settings-store.md
 index 9d1e7b8..e1fee60 100644
 --- a/docs/spec/settings-store.md
@@ -1467,10 +1569,10 @@ index 9d1e7b8..e1fee60 100644
  
  | Rule | Why |
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 53c1053..5306b76 100644
+index 53c1053..ffb815b 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
-@@ -773,8 +773,39 @@ bool radio_req_dmr_replay(radio_dmr_replay_cmd_t cmd)
+@@ -773,8 +773,45 @@ bool radio_req_dmr_replay(radio_dmr_replay_cmd_t cmd)
  }
  #endif
  
@@ -1503,6 +1605,12 @@ index 53c1053..5306b76 100644
 +	return true;
 +}
 +
++bool ui_svc_zone_styles_clear(void)
++{
++	memset(sim_zone_styles, 0, sizeof sim_zone_styles);
++	return true;
++}
++
  int32_t ui_svc_setting_get(uint8_t id)
  {
 +	if (id == UI_SET_ZONE_STYLE)
@@ -1510,7 +1618,7 @@ index 53c1053..5306b76 100644
  #if CONFIG_DMR_REPLAY
  	if (id == UI_SET_DMR_REPLAY)
  		return view.dmr.replay_enabled;
-@@ -784,6 +815,8 @@ int32_t ui_svc_setting_get(uint8_t id)
+@@ -784,6 +821,8 @@ int32_t ui_svc_setting_get(uint8_t id)
  
  bool ui_svc_setting_set(uint8_t id, int32_t value)
  {
@@ -1519,7 +1627,7 @@ index 53c1053..5306b76 100644
  #if CONFIG_DMR_REPLAY
  	if (id == UI_SET_DMR_REPLAY)
  		return radio_req_dmr_replay(value ? RADIO_DMR_REPLAY_ON : RADIO_DMR_REPLAY_OFF);
-@@ -2871,6 +2904,9 @@ static const ui_gps_sat_t sim_sats[] = {
+@@ -2871,6 +2910,9 @@ static const ui_gps_sat_t sim_sats[] = {
  };
  #define SIM_SATS	(sizeof(sim_sats) / sizeof(sim_sats[0]))
  
@@ -1529,7 +1637,7 @@ index 53c1053..5306b76 100644
  bool ui_svc_position(ui_position_t *out)
  {
  	memset(out, 0, sizeof(*out));
-@@ -2885,7 +2921,7 @@ bool ui_svc_position(ui_position_t *out)
+@@ -2885,7 +2927,7 @@ bool ui_svc_position(ui_position_t *out)
  	out->hdop10 = 9;
  	out->speed_kmh = 4;
  	out->course = 45;
@@ -1538,17 +1646,18 @@ index 53c1053..5306b76 100644
  	out->utc_date = 231126;
  	return true;
  }
-@@ -3045,6 +3081,9 @@ static void advance(uint32_t ms)
+@@ -3045,6 +3087,10 @@ static void advance(uint32_t ms)
  
  void sim_reset(const sim_geom_t *g, sim_map_t map)
  {
 +	sim_utc_hms = 123519;
 +	memset(sim_zone_styles, 0, sizeof sim_zone_styles);
-+	sim_late[UI_SET_SIGNAL_REPORT - UI_SET_RAM_COUNT] = 1;	// the firmware's default: on
++	sim_late[UI_SET_SIGNAL_REPORT - UI_SET_RAM_COUNT] = 1;
++	sim_late[UI_SET_CLOCK_OFF - UI_SET_RAM_COUNT] = 10;	// the firmware's default: 10 minutes	// the firmware's default: on
  	emergency_on = false;
  	sim_foreign = sim_held = false;
  	disp.width = g->w;
-@@ -4366,6 +4405,15 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4366,6 +4412,15 @@ static bool run_token(char *t, char *err, size_t len)
  		advance(200);
  		return true;
  	}

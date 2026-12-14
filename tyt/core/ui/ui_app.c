@@ -2634,6 +2634,20 @@ void ui_app_set_view(const radio_view_t *v)
 
 bool ui_big_clock(void) { return clock_on; }
 
+// The backlight while the clock shows (ui.c backlight_target takes the lower of this and its own): the lowest level,
+// and off once Clock screen off's minutes have gone by. 0xFF: no clock, no say
+static uint32_t clock_since_ms;
+
+uint8_t ui_app_clock_backlight(uint32_t t)
+{
+	if (!clock_on)
+		return 0xFFu;
+	int32_t mins = ui_svc_setting_get(UI_SET_CLOCK_OFF);
+	if (mins > 0 && t - clock_since_ms >= (uint32_t)mins * 60000u)
+		return 0;
+	return 10u;	// Brightness's lowest step
+}
+
 static void clock_tick(const radio_view_t *v)
 {
 	bool quiet = v->state == RS_IDLE && sp == 0 && !ui_st.scanning && !ui_st.entry && ui_st.toast == NULL &&
@@ -2643,6 +2657,7 @@ static void clock_tick(const radio_view_t *v)
 		dirty = true;
 	} else if (!clock_on && quiet && lock_armed && now - last_key_ms >= BIG_CLOCK_MS) {
 		clock_on = true;
+		clock_since_ms = now;
 		dirty = true;
 	}
 }

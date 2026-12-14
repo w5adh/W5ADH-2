@@ -3972,6 +3972,11 @@ msgctxt "SET_VALUE_CLOCK_24H"
 msgid "24-hour"
 msgstr ""
 
+#: core/ui/ui_menus.c
+msgctxt "VALUE_20_MIN"
+msgid "20 min"
+msgstr ""
+
 #: core/ui/ui_menus.c core/ui/ui_screens.c
 msgctxt "TITLE_VOLUME"
 msgid "Volume"
@@ -4138,6 +4143,11 @@ msgid "Zone style"
 msgstr ""
 
 #: core/ui/ui_menus.c
+msgctxt "SET_LABEL_ZONE_STYLES_RESET"
+msgid "Reset all zone styles"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "SET_LABEL_SIGNAL_REPORT"
 msgid "Signal report"
 msgstr ""
@@ -4150,6 +4160,11 @@ msgstr ""
 #: core/ui/ui_menus.c
 msgctxt "SET_LABEL_CLOCK_OFFSET"
 msgid "Clock offset"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "SET_LABEL_CLOCK_OFF"
+msgid "Clock screen off"
 msgstr ""
 
 #: core/ui/ui_menus.c
@@ -4646,6 +4661,11 @@ msgstr "Posición DMR: no disponible"
 msgctxt "WHY_DIAGNOSTICS_NOT_IN_BUILD"
 msgid "Diagnostics: not in this build"
 msgstr "Diagnóstico: no disponible"
+
+#: core/ui/ui_menus.c
+msgctxt "TOAST_ZONE_STYLES_RESET"
+msgid "All zones: Visual style"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "GPS_POSITION_SAVED"

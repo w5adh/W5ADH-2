@@ -26,6 +26,8 @@ void ui_app_draw(void);
 // Backlight percent the user chose (Quick settings / Settings > Display); the dim and off times are the radio's
 // settings (ui_svc_apply)
 uint8_t ui_app_brightness(void);
+// Capsule big clock: the backlight it allows now (0xFF: no clock showing)
+uint8_t ui_app_clock_backlight(uint32_t now);
 // CONFIG_BACKLIGHT_TEST: the percent the backlight tests hold the light at (the task writes no other), -1 when not held
 int16_t ui_app_backlight_hold(void);
 // The hold ended since the last call (then cleared): the task writes its own level again

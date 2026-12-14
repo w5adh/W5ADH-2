@@ -785,6 +785,12 @@ bool ui_svc_zone_style_set(const char *name, uint8_t style)
 	return true;
 }
 
+bool ui_svc_zone_styles_clear(void)
+{
+	memset(sim_zone_styles, 0, sizeof sim_zone_styles);
+	return true;
+}
+
 int32_t ui_svc_setting_get(uint8_t id)
 {
 	if (id == UI_SET_ZONE_STYLE)
@@ -2777,7 +2783,8 @@ void ui_svc_next_aes_key(channel_t *c)
 void sim_reset(const sim_geom_t *g, sim_map_t map)
 {
 	memset(sim_zone_styles, 0, sizeof sim_zone_styles);
-	sim_late[UI_SET_SIGNAL_REPORT - UI_SET_RAM_COUNT] = 1;	// the firmware's default: on
+	sim_late[UI_SET_SIGNAL_REPORT - UI_SET_RAM_COUNT] = 1;
+	sim_late[UI_SET_CLOCK_OFF - UI_SET_RAM_COUNT] = 10;	// the firmware's default: 10 minutes	// the firmware's default: on
 	sim_utc_hms = 123519;
 	emergency_on = false;
 	sim_foreign = sim_held = false;

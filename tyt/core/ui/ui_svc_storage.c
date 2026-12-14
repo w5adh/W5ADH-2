@@ -312,6 +312,12 @@ static __attribute__((noinline)) int32_t setting_get_flash(uint8_t id)
 		return ui_zone_style_now();	// the UI's copy: no codeplug read from any task that asks
 	case UI_SET_BIG_CLOCK:
 		return (SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_CLOCK_MASK) >> SETTINGS_CAPSULE_CLOCK_SHIFT;
+	case UI_SET_CLOCK_OFF:
+	{
+		static const uint8_t mins[] = { 10, 5, 20, 30, 0 };
+		uint8_t c = SETTINGS_FIELD(clock_off);
+		return c < 5u ? mins[c] : 10;
+	}
 	case UI_SET_CLOCK_OFFSET: {
 		int8_t off = (int8_t)SETTINGS_FIELD(clock_utc_offset);
 		return off >= -12 && off <= 14 ? off : 0;
@@ -531,6 +537,11 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
 		st = settings_begin();
 		st->capsule_flags = (uint8_t)((st->capsule_flags & ~SETTINGS_CAPSULE_CLOCK_MASK) |
 					      ((uint8_t)(value >= 0 && value <= 2 ? value : 0) << SETTINGS_CAPSULE_CLOCK_SHIFT));
+		settings_end(hal_millis());
+		return true;
+	case UI_SET_CLOCK_OFF:
+		st = settings_begin();
+		st->clock_off = (uint8_t)(value == 5 ? 1 : value == 20 ? 2 : value == 30 ? 3 : value == 0 ? 4 : 0);
 		settings_end(hal_millis());
 		return true;
 	case UI_SET_CLOCK_OFFSET:
@@ -1834,4 +1845,26 @@ bool ui_svc_zone_style_set(const char *name, uint8_t style)
 	zs_name[n] = '\0';
 	zs_style = style;
 	return storage_job_post(zone_style_job, NULL);
+}
+
+static void zone_styles_clear_job(void *ctx)
+{
+	(void)ctx;
+	static codeplug_kv_cursor_t c;
+	uint16_t key;
+	bool ok = true;
+	// one at a time from the start: a removal changes the area under a walk
+	for (int guard = 0; ok && guard < 0x100; guard++) {
+		codeplug_kv_begin(&c, ZS_LO, ZS_HI);
+		if (codeplug_kv_next(&c, &key, NULL, 0) < 0)
+			break;
+		ok = codeplug_kv_remove(key);
+	}
+	if (!ok)
+		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
+}
+
+bool ui_svc_zone_styles_clear(void)
+{
+	return !job_busy() && storage_job_post(zone_styles_clear_job, NULL);
 }
