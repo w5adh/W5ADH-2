@@ -28,9 +28,8 @@ bool ui_svc_position(ui_position_t *out)
 	out->speed_kmh = g.speed_kmh;
 	out->course = g.course;
 	out->utc_hms = g.utc_hms;
-	uint32_t hms;
-	if (!position_utc_fields(&out->utc_date, &hms, hal_millis()))
-		out->utc_date = 0;
+	position_fix_t f;
+	out->utc_date = position_fix(&f, hal_millis()) == POSITION_SRC_GPS ? f.date : 0;
 	return true;
 }
 

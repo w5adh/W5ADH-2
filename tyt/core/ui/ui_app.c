@@ -2608,6 +2608,51 @@ void ui_app_set_view(const radio_view_t *v)
 
 // noinline: LTO inlines it into ui_task or not by how the build's partitions fall, and inlined, its frame (the
 // events' banner text and buffers) sits under every key path as well
+// ======================= Capsule: signal report =======================
+// After a call heard (squelch open at least 1.5 s), the hint row shows how strong it came in for a few seconds: the
+// S-unit on the VHF/UHF scale (IARU Region 1: S9 is -93 dBm, 6 dB a unit, S9 at most) and the average in dBm.
+// Settings > Display > Signal report turns it off
+#define SIGNAL_REPORT_MS	4000u
+static char signal_text[32];
+static uint32_t signal_sum_n, signal_from;
+static int32_t signal_sum;
+static bool signal_rx;
+
+static void signal_tick(const radio_view_t *v)
+{
+	if (v->state == RS_RX) {
+		if (!signal_rx) {
+			signal_rx = true;
+			signal_from = now;
+			signal_sum = 0;
+			signal_sum_n = 0;
+		}
+		if (v->rssi_dbm < 0 && signal_sum_n < 100000u) {
+			signal_sum += v->rssi_dbm;
+			signal_sum_n++;
+		}
+		return;
+	}
+	if (!signal_rx)
+		return;
+	signal_rx = false;
+	if (signal_sum_n == 0 || now - signal_from < 1500u || v->state == RS_TX ||
+	    ui_svc_setting_get(UI_SET_SIGNAL_REPORT) == 0)
+		return;
+	int32_t dbm = signal_sum / (int32_t)signal_sum_n;
+	int32_t s = dbm >= -93 ? 9 : 9 - (-93 - dbm + 3) / 6;	// above S9 the dBm tells how far
+	sbuf_t b;
+	sb_init(&b, signal_text, sizeof signal_text);
+	sb_str(&b, TR(SIGNAL_REPORT_PREFIX, "Signal "));
+	sb_chr(&b, 'S');
+	sb_u32(&b, (uint32_t)(s < 0 ? 0 : s), 1);
+	sb_chr(&b, ' ');
+	sb_i32(&b, dbm);
+	sb_str(&b, " dBm");
+	ui_toast(signal_text);
+	toast_until = now + SIGNAL_REPORT_MS;
+}
+
 // ======================= Capsule: Auto Night Style =======================
 // From sunset to sunrise at the radio's position (the sun's center more than 0.833 degrees below the horizon, the
 // usual allowance for refraction and the sun's disc), the Visual style picked in Settings > Display > Auto Night
@@ -2699,6 +2744,7 @@ __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_m
 #endif
 	ui_svc_poll();
 	ui_svc_keys_poll();
+	signal_tick(v);
 #if CONFIG_ZONE_EDIT
 	ui_svc_zone_poll();
 #endif

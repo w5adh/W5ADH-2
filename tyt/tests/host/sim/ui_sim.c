@@ -2743,6 +2743,7 @@ void ui_svc_next_aes_key(channel_t *c)
 
 void sim_reset(const sim_geom_t *g, sim_map_t map)
 {
+	sim_late[UI_SET_SIGNAL_REPORT - UI_SET_RAM_COUNT] = 1;	// the firmware's default: on
 	sim_utc_hms = 123519;
 	emergency_on = false;
 	sim_foreign = sim_held = false;

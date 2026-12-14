@@ -750,6 +750,11 @@ msgid "%: charge soon"
 msgstr "%：请尽快充电"
 
 #: core/ui/ui_app.c
+msgctxt "SIGNAL_REPORT_PREFIX"
+msgid "Signal "
+msgstr ""
+
+#: core/ui/ui_app.c
 msgctxt "TRUNK_TOAST_BACK_ON"
 msgid "Back on "
 msgstr "已回到 "
@@ -3997,6 +4002,11 @@ msgstr "显示风格"
 #: core/ui/ui_menus.c
 msgctxt "SET_LABEL_NIGHT_STYLE"
 msgid "Auto Night Style"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "SET_LABEL_SIGNAL_REPORT"
+msgid "Signal report"
 msgstr ""
 
 #: core/ui/ui_menus.c

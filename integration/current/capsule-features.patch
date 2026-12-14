@@ -1,5 +1,5 @@
 diff --git a/core/settings/settings.h b/core/settings/settings.h
-index 8075d25..b5138eb 100644
+index 8075d25..2c68db3 100644
 --- a/core/settings/settings.h
 +++ b/core/settings/settings.h
 @@ -265,7 +265,8 @@ typedef struct {
@@ -8,10 +8,20 @@ index 8075d25..b5138eb 100644
  	uint8_t startup_digits;	// zero in old records means six
 -	uint8_t reserved_pin[2];
 +	uint8_t night_style;	// Capsule Auto Night Style: 0 off, n: Visual style n - 1 from sunset to sunrise (was reserved_pin[0])
-+	uint8_t reserved_pin[1];
++	uint8_t capsule_flags;	// Capsule: SETTINGS_CAPSULE_* bits (was reserved_pin[1]: 0, the defaults)
  	uint32_t cps_read_salt;	// zero disables the independent CPS read password
  	uint8_t cps_read_verifier[8];
  	uint16_t rs_fm_roger_mdc_id;	// fallback MDC-1200 unit ID, zero when unset
+@@ -279,6 +280,9 @@ typedef struct {
+ 	int8_t digital_bass_db, digital_treble_db; // previously zero-filled padding
+ } settings_t;
+ 
++// settings_t.capsule_flags
++#define SETTINGS_CAPSULE_NO_SIGNAL_REPORT	0x01u	// no signal report toast after a call heard
++
+ // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
+ // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field
+ // allows 16 pages (3776 bytes)
 diff --git a/core/ui/ui.c b/core/ui/ui.c
 index e22b688..5056274 100644
 --- a/core/ui/ui.c
@@ -26,7 +36,7 @@ index e22b688..5056274 100644
  #if CONFIG_UI_COLOR
  		ui_theme_set((uint8_t)ui_svc_setting_get(UI_SET_THEME));
 diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
-index d981fa7..0e71dd0 100644
+index d981fa7..988c957 100644
 --- a/core/ui/ui_app.c
 +++ b/core/ui/ui_app.c
 @@ -240,7 +240,7 @@ static void home_restore_style(void)
@@ -75,7 +85,7 @@ index d981fa7..0e71dd0 100644
  				// Custom style: SK2 changes the mode (the VFO's; a stored channel has its own)
  				if (view->vfo)
  					vfo_mode_next();
-@@ -3398,6 +3399,87 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
+@@ -3398,6 +3399,139 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
  }
  #endif
  
@@ -160,10 +170,70 @@ index d981fa7..0e71dd0 100644
 +uint8_t ui_style_effective(void) { return 0; }
 +#endif
 +
++// ======================= Capsule: signal report =======================
++// After a call heard (squelch open at least 1.5 s), the hint row shows how strong it came in for a few seconds: the
++// S-unit on the VHF/UHF scale (IARU Region 1: S9 is -93 dBm, 6 dB a unit, S9 at most) and the average in dBm. Settings > Display
++// > Signal report turns it off
++#define SIGNAL_REPORT_MS	4000u
++static char signal_text[32];
++static uint32_t signal_sum_n;
++static int32_t signal_sum;
++static uint32_t signal_from;
++static bool signal_rx;
++
++// "Signal S7 -79 dBm"
++static void signal_report_text(sbuf_t *b, int32_t dbm)
++{
++	sb_str(b, TR(SIGNAL_REPORT_PREFIX, "Signal "));
++	sb_chr(b, 'S');
++	// above S9 the dBm tells how far (the Bubble font has no '+' for "S9+20")
++	int32_t s = dbm >= -93 ? 9 : 9 - (-93 - dbm + 3) / 6;
++	sb_u32(b, (uint32_t)(s < 0 ? 0 : s), 1);
++	sb_chr(b, ' ');
++	sb_i32(b, dbm);
++	sb_str(b, " dBm");
++}
++
++static void signal_tick(const radio_view_t *v)
++{
++	if (v->state == RS_RX) {
++		if (!signal_rx) {
++			signal_rx = true;
++			signal_from = now;
++			signal_sum = 0;
++			signal_sum_n = 0;
++		}
++		if (v->rssi_dbm < 0 && signal_sum_n < 100000u) {
++			signal_sum += v->rssi_dbm;
++			signal_sum_n++;
++		}
++		return;
++	}
++	if (!signal_rx)
++		return;
++	signal_rx = false;
++	if (signal_sum_n == 0 || now - signal_from < 1500u || v->state == RS_TX ||
++	    ui_svc_setting_get(UI_SET_SIGNAL_REPORT) == 0)
++		return;
++	sbuf_t b;
++	sb_init(&b, signal_text, sizeof signal_text);
++	signal_report_text(&b, signal_sum / (int32_t)signal_sum_n);
++	ui_toast(signal_text);
++	toast_until = now + SIGNAL_REPORT_MS;
++}
++
  bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  {
  	static uint32_t serial_seen;
-@@ -3674,6 +3756,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+@@ -3420,6 +3554,7 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+ #endif
+ 	ui_svc_poll();
+ 	ui_svc_keys_poll();
++	signal_tick(v);
+ #if CONFIG_ZONE_EDIT
+ 	ui_svc_zone_poll();
+ #endif
+@@ -3674,6 +3809,9 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  			if ((ui_svc_features() & UI_FEAT_GPS) && ui_svc_setting_get(UI_SET_GPS) != 0)
  				ui_st.gps_status = ui_svc_position(&pos) && pos.fix ? UI_GPS_FIX : UI_GPS_SEARCHING;
  		}
@@ -187,7 +257,7 @@ index 7c74eec..e7cb110 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index d057f4b..fbbe294 100644
+index d057f4b..ff34b7e 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
 @@ -9072,6 +9072,19 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
@@ -210,12 +280,15 @@ index d057f4b..fbbe294 100644
  #endif
  static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
  	UI_THEME_BLACK_ORANGE };
-@@ -9392,6 +9405,8 @@ static const set_item_t s_display[] = {
+@@ -9392,6 +9405,11 @@ static const set_item_t s_display[] = {
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home estilo", UI_SET_CLASSIC_STYLE,
  		v_style, n_style),
 +	LIST(TRN(SET_LABEL_NIGHT_STYLE, "Auto Night Style"), "night dark sunset evening dim", UI_SET_NIGHT_STYLE,
 +		v_night, n_night),
++#endif
++	TOGGLE(TRN(SET_LABEL_SIGNAL_REPORT, "Signal report"), "strength rssi s-meter after call", UI_SET_SIGNAL_REPORT),
++#if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
  	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
@@ -233,22 +306,23 @@ index 38086d4..cf56918 100644
  bool ui_style_available(void);
  void ui_visual_style_set(uint8_t style);
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 5cb4d6b..1d06c3b 100644
+index 5cb4d6b..503aeba 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
-@@ -513,6 +513,7 @@ typedef enum {
+@@ -513,6 +513,8 @@ typedef enum {
  	UI_SET_DIGITAL_BASS, UI_SET_DIGITAL_TREBLE,
  	UI_SET_DSTAR_TX_EQ,
  	UI_SET_POS_YSF_CALLS,
 +	UI_SET_NIGHT_STYLE,	// Capsule Auto Night Style: 0 off, n: UI_STYLE_* n - 1 from sunset to sunrise (CONFIG_UI_KAWAII)
++	UI_SET_SIGNAL_REPORT,	// Capsule: 1 (the default) the received signal's strength shown after each call heard
  	UI_SET_COUNT
  } ui_setting_t;
  
 diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
-index 2db1d81..41031f9 100644
+index 2db1d81..2afbfac 100644
 --- a/core/ui/ui_svc_storage.c
 +++ b/core/ui/ui_svc_storage.c
-@@ -324,6 +324,9 @@ int32_t ui_svc_setting_get(uint8_t id)
+@@ -324,7 +324,13 @@ int32_t ui_svc_setting_get(uint8_t id)
  	case UI_SET_HOME_NAME_FIRST:
  		settings_read(&st);
  		return st.home_name_first == 1;
@@ -256,9 +330,13 @@ index 2db1d81..41031f9 100644
 +		settings_read(&st);
 +		return st.night_style <= UI_STYLE_COUNT ? st.night_style : 0;
  #endif
++	case UI_SET_SIGNAL_REPORT:
++		settings_read(&st);
++		return !(st.capsule_flags & SETTINGS_CAPSULE_NO_SIGNAL_REPORT);
  	case UI_SET_HOME_ZONE:
  	case UI_SET_HOME_COMPACT_DUAL:
-@@ -594,6 +597,11 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 		settings_read(&st);
+@@ -594,6 +600,11 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
  		st->home_name_first = value != 0;
  		settings_end(hal_millis());
  		return true;
@@ -270,8 +348,21 @@ index 2db1d81..41031f9 100644
  #endif
  	case UI_SET_HOME_ZONE:
  	case UI_SET_HOME_COMPACT_DUAL: {
+@@ -604,6 +615,12 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+ 		settings_end(hal_millis());
+ 		return true;
+ 	}
++	case UI_SET_SIGNAL_REPORT:
++		st = settings_begin();
++		st->capsule_flags = (uint8_t)(value != 0 ? st->capsule_flags & ~SETTINGS_CAPSULE_NO_SIGNAL_REPORT :
++					      st->capsule_flags | SETTINGS_CAPSULE_NO_SIGNAL_REPORT);
++		settings_end(hal_millis());
++		return true;
+ 	case UI_SET_SCAN_CHANNEL_NUMBER:
+ 		st = settings_begin();
+ 		st->home_flags = (uint8_t)(value != 0 ? st->home_flags & ~SETTINGS_HOME_NO_SCAN_NUMBER :
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 53c1053..fa7795c 100644
+index 53c1053..691390e 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
 @@ -2871,6 +2871,9 @@ static const ui_gps_sat_t sim_sats[] = {
@@ -293,15 +384,16 @@ index 53c1053..fa7795c 100644
  	out->utc_date = 231126;
  	return true;
  }
-@@ -3045,6 +3048,7 @@ static void advance(uint32_t ms)
+@@ -3045,6 +3048,8 @@ static void advance(uint32_t ms)
  
  void sim_reset(const sim_geom_t *g, sim_map_t map)
  {
 +	sim_utc_hms = 123519;
++	sim_late[UI_SET_SIGNAL_REPORT - UI_SET_RAM_COUNT] = 1;	// the firmware's default: on
  	emergency_on = false;
  	sim_foreign = sim_held = false;
  	disp.width = g->w;
-@@ -4366,6 +4370,11 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4366,6 +4371,11 @@ static bool run_token(char *t, char *err, size_t len)
  		advance(200);
  		return true;
  	}

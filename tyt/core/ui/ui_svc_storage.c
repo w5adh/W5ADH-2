@@ -306,6 +306,8 @@ static __attribute__((noinline)) int32_t setting_get_flash(uint8_t id)
 		uint8_t style = SETTINGS_FIELD(ui_style);
 		return CONFIG_THEME_BUBBLE && style < UI_STYLE_COUNT ? style : UI_STYLE_STANDARD;
 	}
+	case UI_SET_SIGNAL_REPORT:
+		return !(SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_NO_SIGNAL_REPORT);
 	case UI_SET_NIGHT_STYLE: {
 		uint8_t night = SETTINGS_FIELD(night_style);
 		return CONFIG_THEME_BUBBLE && night <= UI_STYLE_COUNT ? night : 0;
@@ -512,6 +514,12 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
 	case UI_SET_STYLE:
 		st = settings_begin();
 		st->ui_style = (uint8_t)clamp16(value, 0, UI_STYLE_COUNT - 1);
+		settings_end(hal_millis());
+		return true;
+	case UI_SET_SIGNAL_REPORT:
+		st = settings_begin();
+		st->capsule_flags = (uint8_t)(value != 0 ? st->capsule_flags & ~SETTINGS_CAPSULE_NO_SIGNAL_REPORT :
+					      st->capsule_flags | SETTINGS_CAPSULE_NO_SIGNAL_REPORT);
 		settings_end(hal_millis());
 		return true;
 	case UI_SET_NIGHT_STYLE:

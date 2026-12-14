@@ -473,6 +473,7 @@ typedef enum {
 	// Capsule Auto Night Style: 0 off, n: UI_STYLE_* n - 1 from sunset to sunrise (CONFIG_THEME_BUBBLE;
 	// settings_t.night_style)
 	UI_SET_NIGHT_STYLE,
+	UI_SET_SIGNAL_REPORT,	// Capsule: 1 (the default) the received signal's strength shown after each call heard
 	UI_SET_COUNT
 } ui_setting_t;
 

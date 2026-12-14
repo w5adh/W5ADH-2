@@ -6930,6 +6930,7 @@ static const set_item_t s_display[] = {
 	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "bubble look rounded", UI_SET_STYLE, v_style, n_style),
 	LIST(TRN(SET_LABEL_NIGHT_STYLE, "Auto Night Style"), "night dark sunset evening dim", UI_SET_NIGHT_STYLE,
 		v_night, n_night),
+	TOGGLE(TRN(SET_LABEL_SIGNAL_REPORT, "Signal report"), "strength rssi s-meter after call", UI_SET_SIGNAL_REPORT),
 #endif
 	// Last, so the rows above keep their places; its search words are "language" in other languages, for a user who
 	// can't read the English

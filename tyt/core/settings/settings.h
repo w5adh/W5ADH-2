@@ -266,8 +266,12 @@ typedef struct {
 	// Capsule Auto Night Style (Settings > Display): 0 off, n: Visual style n - 1 from sunset to sunrise at the GPS
 	// position (appended: an older record reads 0, off)
 	uint8_t night_style;
-	uint8_t reserved12[3];
+	uint8_t capsule_flags;		// Capsule: SETTINGS_CAPSULE_* bits (appended: 0, the defaults)
+	uint8_t reserved12[2];
 } settings_t;
+
+// settings_t.capsule_flags
+#define SETTINGS_CAPSULE_NO_SIGNAL_REPORT	0x01u	// no signal report toast after a call heard
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
 // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field
