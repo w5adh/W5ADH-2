@@ -1,0 +1,100 @@
+# Spanish for the strings the Spanish catalog (core/ui/lang/es.po) doesn't translate yet: KEY<TAB>Spanish
+# tools/build_current.py fills the empty entries from here after the last --sync (the Spanish-only build shows these)
+HOME_TOAST_MODE_VFO_ONLY	El canal fija el modo
+SIGNAL_REPORT_PREFIX	Señal 
+APRS_DIAG_REFRESH	Actualizar
+APRS_SCOPE_TITLE	Osciloscopio AFSK
+SONDE_TITLE	Radiosonda
+APRS_DIAG_DEST	Destino
+APRS_DIAG_SOURCE	Origen
+APRS_DIAG_DIGI	Digirrepetidor
+APRS_DIAG_LAST_FRAME	Última trama AX.25
+APRS_WATERFALL	Cascada
+APRS_SCOPE_WAIT	Esperando audio APRS
+APRS_SCOPE_HINT	OK ver  Atrás
+SONDE_RX_ONLY	Usa FM solo RX 400.15-406 MHz
+SONDE_VALID_FRAMES	Tramas con CRC válido
+SONDE_LAT	Latitud
+SONDE_LON	Longitud
+SONDE_ALT	Altitud
+SONDE_ASCENT	Ascenso
+SONDE_SATS	Satélites
+SONDE_TIME	UTC
+SONDE_TEMP	Temperatura
+SONDE_HUM	Humedad
+SONDE_PRESSURE	Presión
+SONDE_BATTERY	Batería
+TITLE_LOGBOOK	Bitácora
+TITLE_FAVORITES	Favoritos
+HINT_1_8_OPEN_BACK	1-8 abrir  Atrás
+BUSY_TITLE	Grupos más activos
+LOG_HINT	{OK detalles  PTT hablar  # más|OK detalles  Atrás}
+LOG_ROW_WHO	Llamante
+LOG_ROW_MODE	Modo
+LOG_ROW_TO	A
+LOG_ROW_CHANNEL	Canal
+LOG_ROW_WHEN	Oído
+LOG_ROW_LENGTH	Duración
+LOG_ROW_SIGNAL	Señal
+BUSY_VALUE_CALL	 llamada 
+BUSY_VALUE_CALLS	 llamadas 
+BUSY_HINT	{Última hora  OK hablar  Atrás|OK hablar  Atrás}
+BUSY_EMPTY	Sin llamadas a grupos en la última hora
+FAV_ROW_ADD_CURRENT	Añadir este canal
+FAV_TOAST_NOT_A_CHANNEL	No está en un canal
+FAV_TOAST_BUSY	Guardando, reinténtalo
+FAV_TOAST_ALREADY	Ya es favorito
+FAV_TOAST_FULL	Favoritos llenos: mantén OK en uno para quitarlo
+FAV_TOAST_ADDED	Añadido a Favoritos
+FAV_TOAST_REMOVED	Quitado de Favoritos
+FAV_HINT	{OK ir  mantener OK quitar  Atrás|OK ir  mantener OK quitar}
+CHAN_LABEL_DMR_PRIVACY	Privacidad
+ZONE_ROW_PRIORITY	Fijar prioridad
+ZONE_ROW_CLEAR_PRIORITY	Borrar prioridad
+TITLE_BATTERY	Batería
+TITLE_SUPPLY	Alimentación
+NEARBY_NO_FIX	Esperando posición GPS
+NEARBY_NO_MATCH	No hay canales ubicados en rango
+NEARBY_RESULT_HINT	Más cercano primero; OK elegir
+NEARBY_SCOPE	Alcance de búsqueda
+NEARBY_ALL	Todas las zonas
+NEARBY_ZONE	Zona actual
+NEARBY_RADIUS	Radio
+NEARBY_REFRESH	Actualizar
+NEARBY_SCAN	Escanear cercanos (solo RX)
+NEARBY_TITLE	Repetidores cercanos
+TOOLS_ROW_ZONE_SCAN_SPEED	Velocidad escaneo de zona
+SET_VALUE_ZONE_STYLE_SAME	Igual
+SET_VALUE_CLOCK_12H	12 horas
+SET_VALUE_CLOCK_24H	24 horas
+VALUE_20_MIN	20 min
+SET_LABEL_EMPTY_CHANNEL_DWELL	Espera canal vacío
+SET_LABEL_NIGHT_STYLE	Estilo nocturno auto
+SET_LABEL_ZONE_STYLE	Estilo de zona
+SET_LABEL_ZONE_STYLES_RESET	Restablecer estilos de zona
+SET_LABEL_SIGNAL_REPORT	Reporte de señal
+SET_LABEL_BIG_CLOCK	Reloj grande
+SET_LABEL_CLOCK_OFFSET	Desfase del reloj
+SET_LABEL_CLOCK_OFF	Apagar pantalla reloj
+TOAST_ZONE_STYLES_RESET	Zonas: estilo visual
+TLE_UPDATE_FAILED_2	Falló actualizar TLE
+TLE_UPDATE_QUEUED	Actualización TLE en cola
+VISIBLE_2	Visible
+BELOW_HORIZON_2	Bajo el horizonte
+WAITING_FOR_POSITION_TIME_2	Esperando posición/hora
+NOW	Ahora
+PREDICTING_PASSES_2	Calculando pases
+GPS_TIME_UNAVAILABLE	GPS/hora no disponible
+NO_PASSES_IN_NEXT_24H	Sin pases en 24 h
+NEXT_PASSES	Próximos pases
+UP_DOWN_PICK_BACK	Arriba Abajo elegir  Atrás
+CATALOG	Catálogo
+TRACKING_4	Siguiendo
+NEXT_PASS	Próximo pase
+VISIBLE_NOW	Visible ahora
+CALCULATING	Calculando
+SO_50_ARM_REQUESTED	Armado SO-50 pedido
+DENY_FIX_CALLSIGN_RADIO_NAME	{Ajustes > Mi radio > Nombre de radio|Fija Nombre de radio}
+QUICK_LABEL_CODE	Código
+QUICK_LABEL_DEST	{Destino|Dest}
+QUICK_NXDN_RATE	Velocidad NXDN

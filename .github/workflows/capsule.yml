@@ -109,6 +109,23 @@ jobs:
           ls -l dist
           (cd dist && sha256sum -c SHA256SUMS)
 
+      # Capsule in Spanish: the same features with Spanish in place of English (rfoundry-dm32-es-<version>, the
+      # flasher's Español preset), from a tree of its own
+      - name: Build firmware (Español)
+        run: python3 tools/build_current.py --jobs 4 --language es --tree build/es
+
+      - name: Package the image (Español)
+        run: |
+          set -eu
+          TREE=build/es
+          git -C "$TREE" fetch -q --depth=1 "$GITHUB_WORKSPACE" "$GITHUB_SHA"
+          (cd "$TREE" && MAKEFLAGS="CROSS=$GITHUB_WORKSPACE/toolchain/bin/csky-elf- CONFIG_M17=y CONFIG_MDC1200=y CONFIG_LANG_ES=n CONFIG_LANG_ONLY_ES=y" \
+            python3 tools/release.py --board dm32 --variant es --version "$CAPSULE_VERSION" --git "$GITHUB_SHA" \
+            --bin build/dm32/rfoundry_dm32.bin --out "$GITHUB_WORKSPACE/dist")
+          ls -l dist
+          python3 -c 'import glob, json, sys; m = json.load(open(glob.glob("dist/rfoundry-dm32-es-*.json")[0])); sys.exit(m["variant"] != "es" or "LANG_ONLY_ES" not in m["features"].split(","))'
+          (cd dist && sha256sum -c SHA256SUMS)
+
       - uses: actions/upload-artifact@v4
         with:
           name: dm32

@@ -1,3 +1,53 @@
+diff --git a/config/features.mk b/config/features.mk
+index 1114f63..9b08bef 100644
+--- a/config/features.mk
++++ b/config/features.mk
+@@ -177,6 +177,10 @@ CONFIG_FONT_BIG ?= n
+ # the lookup and the accented letters of every font (7.5 KB), which the first language brings; each further one adds
+ # its text only (about 17 KB)
+ CONFIG_LANG_ES ?= y
++# Spanish in place of English (no Language choice): the radio's text compiled in Spanish, the English where a string
++# has no translation, and the accented letters of every font. Far smaller than CONFIG_LANG_ES, which keeps both; it
++# can't be on with any other language
++CONFIG_LANG_ONLY_ES ?= n
+ # Italian on the radio (core/ui/lang/it.po): off by default, listed dimmed; the web flasher offers it to Italian
+ # browsers. About 17 KB with Spanish on
+ CONFIG_LANG_IT ?= n
+@@ -373,7 +377,7 @@ CONFIG_GPS_UTM ?= $(CONFIG_GPS_SKY)
+ 
+ 
+ FEATURES := USB_SERIAL_REQUEST FM SUBTONE TONE_SCAN DMR DMR_CRC_DIAG DMR_PRIVACY DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_TMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_TRUNK_TX DMR_TRUNK_SUPL DMR_TRUNK_GW VOICE_CAPTURE DMR_REPLAY DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_WEBCTL NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP TFTP_IDDB IDDB_COMPACT DMR_CONTROL_STATION SNMP SFR SFR_DUALPATH_RX SFR_CWID TASK_STACKS \
+-	USB HOSTLINK USB_NETWORK NET_PPP HOTSPOT HOTSPOT_SPLIT DEBUGLINK CPS_OPENFW CPS_FAST VFO VFO_FM VFO_DMR DIAG BACKLIGHT_TEST FONT_XL FONT_AA FONT_BIG LANG_ES LANG_IT LANG_FR LANG_ZH LANG_DEFAULT_ES LANG_DEFAULT_IT LANG_DEFAULT_FR LANG_DEFAULT_ZH UI_COLOR UI_SETTINGS STARTUP_PIN SCAN DUAL_WATCH BEEP DIGITAL_RX_TRIM FM_TX_TONES DTMF \
++	USB HOSTLINK USB_NETWORK NET_PPP HOTSPOT HOTSPOT_SPLIT DEBUGLINK CPS_OPENFW CPS_FAST VFO VFO_FM VFO_DMR DIAG BACKLIGHT_TEST FONT_XL FONT_AA FONT_BIG LANG_ES LANG_ONLY_ES LANG_IT LANG_FR LANG_ZH LANG_DEFAULT_ES LANG_DEFAULT_IT LANG_DEFAULT_FR LANG_DEFAULT_ZH UI_COLOR UI_SETTINGS STARTUP_PIN SCAN DUAL_WATCH BEEP DIGITAL_RX_TRIM FM_TX_TONES DTMF \
+ 	RX_EXT RX_EXT_ON AIR_AES VOX REF_TRIM BATTERY_SAVE VIBRATE GPS AUDIO_PROBE STUB_ENTRY NAND_STORAGE CRASH_LOG CRASH_SCREEN CRASH_REPORT WATCHDOG FAULT_TRACE AM_RX BCAST_FM SPLASH_IMAGE APRS APRS_AFSK APRS_DMR APRS_RX APRS_IGATE GPS_SKY GPS_UTM KEY_ASSIGN CHANNEL_LIST CHANNEL_EDIT ZONE_EDIT CONTACT_EDIT VOLUME_BAR P25 P25_TRUNK P25_DES NXDN NXDN_SCRAMBLER YSF M17 DSTAR AIR_RAW UI_KAWAII MDC1200
+ 
+ # The panel's width in pixels: the display class the board's board.toml names (hardware.gallery = "160x128", the width
+@@ -444,6 +448,7 @@ ifneq ($(call feature_on,SUBTONE),)
+   endif
+ endif
+ $(foreach f,IDDB_COMPACT VOICE_CAPTURE DMR_REPLAY DMR_CRC_DIAG DMR_PRIVACY DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP SFR HOTSPOT APRS_DMR,$(if $(and $(call feature_on,$(f)),$(if $(call feature_on,DMR),,x)),$(error CONFIG_$(f)=y needs CONFIG_DMR=y)))
++$(if $(and $(call feature_on,LANG_ONLY_ES),$(or $(call feature_on,LANG_ES),$(call feature_on,LANG_IT),$(call feature_on,LANG_FR),$(call feature_on,LANG_ZH))),$(error CONFIG_LANG_ONLY_ES=y needs every other language off: CONFIG_LANG_ES=n CONFIG_LANG_IT=n CONFIG_LANG_FR=n CONFIG_LANG_ZH=n))
+ $(if $(and $(call feature_on,LANG_DEFAULT_ES),$(if $(call feature_on,LANG_ES),,x)),$(error CONFIG_LANG_DEFAULT_ES=y needs CONFIG_LANG_ES=y))
+ $(if $(and $(call feature_on,LANG_DEFAULT_IT),$(if $(call feature_on,LANG_IT),,x)),$(error CONFIG_LANG_DEFAULT_IT=y needs CONFIG_LANG_IT=y))
+ $(if $(and $(call feature_on,LANG_DEFAULT_FR),$(if $(call feature_on,LANG_FR),,x)),$(error CONFIG_LANG_DEFAULT_FR=y needs CONFIG_LANG_FR=y))
+diff --git a/config/variants/es.mk b/config/variants/es.mk
+new file mode 100644
+index 0000000..125f9c8
+--- /dev/null
++++ b/config/variants/es.mk
+@@ -0,0 +1,12 @@
++# SPDX-License-Identifier: MIT
++# Copyright (c) 2026 W5ADH
++## title: Español
++## summary: Capsule en español: los menús en español en lugar de inglés, con las funciones de la Completa.
++##
++## Capsule's Spanish image (W5ADH-2 tools/build_current.py --language es): every feature of the full build, with the
++## radio's text compiled in Spanish in place of English and the accented letters of every font. No Language choice.
++
++# Spanish in place of English: the text and the accented letters, no lookup and no second language
++CONFIG_LANG_ONLY_ES ?= y
++# the two-language Spanish menus (English and Spanish, a Language choice) are far bigger: off
++CONFIG_LANG_ES ?= n
 diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
 index 94378f2..48955a7 100644
 --- a/core/codeplug/codeplug_kv.h
@@ -11,6 +61,21 @@ index 94378f2..48955a7 100644
  #define CODEPLUG_KEY_P25_LIST 0x1F00u	// optional P25 members 33 through 64, one record per RX list
  
  // How a key's value is encoded (docs/spec/codeplug-settings.md 3.1): the encoding, never a width. A type is never
+diff --git a/core/config.h b/core/config.h
+index e709cc6..7f2dbab 100644
+--- a/core/config.h
++++ b/core/config.h
+@@ -209,6 +209,10 @@
+ #define CONFIG_LANG_ZH			0
+ #endif
+ #define CONFIG_LANG_ANY			(CONFIG_LANG_ES || CONFIG_LANG_IT || CONFIG_LANG_FR || CONFIG_LANG_ZH)
++// Spanish in place of English, with no other language and no lookup: the text and the accented letters only
++#ifndef CONFIG_LANG_ONLY_ES
++#define CONFIG_LANG_ONLY_ES		0
++#endif
+ // The language the radio starts in until the user picks one (CONFIG_LANG_DEFAULT_<CODE>, needs its CONFIG_LANG_<CODE>):
+ // all 0 = English
+ #ifndef CONFIG_LANG_DEFAULT_ES
 diff --git a/core/settings/settings.c b/core/settings/settings.c
 index fd7ba7f..1dde9d3 100644
 --- a/core/settings/settings.c
@@ -49,10 +114,100 @@ index 8075d25..7ab7cd8 100644
  // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field
  // allows 16 pages (3776 bytes)
 diff --git a/core/ui/custom_ui.inc b/core/ui/custom_ui.inc
-index edd7495..1f7094a 100644
+index edd7495..f94e1da 100644
 --- a/core/ui/custom_ui.inc
 +++ b/core/ui/custom_ui.inc
-@@ -860,9 +860,158 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
+@@ -241,11 +241,21 @@ static void cu_bubble_sel(int x, int y, int w, int h, int r, color_t bg)
+ 		cu_bubble(x, y, w, h, r, bg);
+ }
+ 
++// The text this face writes itself, not through the catalogs: its Spanish in a Spanish-only build
++#if CONFIG_LANG_ONLY_ES
++#define CU_ES(en, es)	(es)
++#else
++#define CU_ES(en, es)	(en)
++#endif
++
+ static void cu_upper(char *out, size_t cap, const char *s)
+ {
+ 	size_t i = 0;
+-	for (; s[i] && i + 1 < cap; i++)
+-		out[i] = (s[i] >= 'a' && s[i] <= 'z') ? (char)(s[i] - 32) : s[i];
++	for (; s[i] && i + 1 < cap; i++) {
++		uint8_t c = (uint8_t)s[i];
++		// Latin-1 lower case (a-grave..y-acute, not the division sign) has its capital 0x20 below
++		out[i] = (c >= 'a' && c <= 'z') || (c >= 0xE0u && c <= 0xFEu && c != 0xF7u) ? (char)(c - 32u) : (char)c;
++	}
+ 	out[i] = 0;
+ }
+ 
+@@ -574,7 +584,7 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
+ 	char tag[8];
+ 	sbuf_t tb;
+ 	if (s->locked) {
+-		const char *t = "LOCK";
++		const char *t = CU_ES("LOCK", "BLOQ");
+ 		if (x + cu_tw(tn, t) <= room_end)
+ 			x += cu_text(tn, x, cy, t, CU_AMBER, CU_LEFT, 999) + 6;
+ 	}
+@@ -613,7 +623,7 @@ static void cu_bar(const ui_state_t *s, const char *left, const char *mid, const
+ 	int lw = cu_text(big, 14, cy, left, CU_TAN, CU_LEFT, w / 3);
+ 	int rw = cu_text(big, w - 14, cy, right, CU_TAN, CU_RIGHT, w / 3);
+ 	if (mid != NULL && mid[0])
+-		cu_text(ui_layout.tiny, w / 2, cy, mid, CU_TAN, CU_CENTER, w - 2 * 14 - lw - rw - 12);
++		cu_text(ui_layout.tiny, (14 + lw + w - 14 - rw) / 2, cy, mid, CU_TAN, CU_CENTER, w - 2 * 14 - lw - rw - 12);
+ }
+ 
+ // ---- Home -----------------------------------------------------------------------------------------------------
+@@ -623,15 +633,15 @@ static const char *cu_tx_word(const radio_view_t *v)
+ #if CONFIG_DMR
+ 	if (v->ch.mode == RADIO_MODE_DMR) {
+ 		switch (v->dmr.state) {
+-		case RDMR_TX_WAIT: return "WAKING RPTR";
+-		case RDMR_TX_PERMIT: return "TALK PERMIT";
+-		case RDMR_TX_ENDING: return "ENDING";
+-		case RDMR_TX_DATA: return "SENDING";
+-		default: return "ADMITTED";
++		case RDMR_TX_WAIT: return CU_ES("WAKING RPTR", "DESPERTANDO");
++		case RDMR_TX_PERMIT: return CU_ES("TALK PERMIT", "PERMITIDO");
++		case RDMR_TX_ENDING: return CU_ES("ENDING", "TERMINANDO");
++		case RDMR_TX_DATA: return CU_ES("SENDING", "ENVIANDO");
++		default: return CU_ES("ADMITTED", "ADMITIDO");
+ 		}
+ 	}
+ #endif
+-	return v->roger ? "ENDING" : "ON AIR";
++	return v->roger ? CU_ES("ENDING", "TERMINANDO") : CU_ES("ON AIR", "AL AIRE");
+ }
+ 
+ #if CONFIG_DUAL_WATCH
+@@ -712,7 +722,7 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
+ 	cu_strip(v, s, v->state, NULL);
+ 	cu_dual_pane(v, s, 0, top, ph);
+ 	cu_dual_pane(v, s, 1, top + ph + CU_GAP, ph);
+-	cu_bar(s, "MENU", "*QUICK", "A/B");
++	cu_bar(s, CU_ES("MENU", "MEN\xDA"), CU_ES("*QUICK", "*R\xC1PIDO"), "A/B");
+ 	ui_draw_banner(s);
+ 	return true;
+ }
+@@ -764,10 +774,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
+ 	else if (sec >= 60u) { n = sec / 60u; unit = 'm'; }
+ 	sbuf_t b;
+ 	sb_init(&b, out, cap);
++#if CONFIG_LANG_ONLY_ES
++	if (ago)
++		sb_str(&b, "HACE ");
++#endif
+ 	sb_u32(&b, n, 1);
+ 	sb_chr(&b, unit);
++#if !CONFIG_LANG_ONLY_ES
+ 	if (ago)
+ 		sb_str(&b, " AGO");
++#endif
+ }
+ 
+ // The rows under the main bubble: the last calls heard, newest first. Where the radio keeps no list (an air mode) the
+@@ -860,9 +876,164 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
  
  // The entry points are not inlined: merged into ui_draw_home, ui_draw_list and ui_draw_quick they grew those frames
  // and the UI task's stack check (tools/stack_check.py) came out 32 bytes over
@@ -87,9 +242,15 @@ index edd7495..1f7094a 100644
 +
 +static __attribute__((noinline)) bool cu_clock(const radio_view_t *v, const ui_state_t *s)
 +{
++#if CONFIG_LANG_ONLY_ES
++	static const char *const days[] = { "DOM", "LUN", "MAR", "MI\xC9", "JUE", "VIE", "S\xC1" "B" };
++	static const char *const months[] = { "ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT",
++		"NOV", "DIC" };
++#else
 +	static const char *const days[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
 +	static const char *const months[] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT",
 +		"NOV", "DEC" };
++#endif
 +	static char t[12], ampm[4], date[24], last[48], age[16];
 +	const ui_layout_t *L = &ui_layout;
 +	int w = gfx_width(), h = gfx_height(), cx = w / 2;
@@ -141,7 +302,7 @@ index edd7495..1f7094a 100644
 +		sb_u32(&b, (uint32_t)d, 1);
 +	} else {
 +		str_copy(t, sizeof t, "--:--");
-+		str_copy(date, sizeof date, "WAITING FOR GPS TIME");
++		str_copy(date, sizeof date, CU_ES("WAITING FOR GPS TIME", "ESPERANDO HORA GPS"));
 +	}
 +
 +	gfx_clear(CU_BG);
@@ -188,11 +349,11 @@ index edd7495..1f7094a 100644
 +		cu_upper(last, sizeof last, e->who);
 +		cu_age(age, sizeof age, s->now_ms - e->ms, true);
 +		cu_upper(age, sizeof age, age);
-+		cu_text(L->tiny, mx + 12, last_y + 14, "LAST HEARD", CU_DIM, CU_LEFT, mw / 2);
++		cu_text(L->tiny, mx + 12, last_y + 14, CU_ES("LAST HEARD", "\xDALTIMO O\xCD" "DO"), CU_DIM, CU_LEFT, mw / 2);
 +		cu_text(L->tiny, mx + mw - 12, last_y + 14, age, CU_DIM, CU_RIGHT, mw / 2);
 +		cu_text(L->small, mx + 12, last_y + 33, last, CU_TAN, CU_LEFT, mw - 24);
 +	} else {
-+		cu_text(L->small, cx, last_y + last_h / 2, "NOTHING HEARD YET", CU_DIM, CU_CENTER,
++		cu_text(L->small, cx, last_y + last_h / 2, CU_ES("NOTHING HEARD YET", "NADA O\xCD" "DO A\xDA" "N"), CU_DIM, CU_CENTER,
 +			mw - 24);
 +	}
 +	// The channel, where the bar's keys would be
@@ -211,6 +372,67 @@ index edd7495..1f7094a 100644
  #if CONFIG_DUAL_WATCH
  	if (s->dual.on)
  		return false;	// the stock Home hands dual watch to ui_draw_home_dual, which this style also draws
+@@ -1028,7 +1199,7 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+ 			 receiving ? cu_rssi_segments(v->rssi_dbm, true) : 0, CU_RXC, CU_DIM);
+ 	}
+ 	cu_heard(v, s, heard_y, heard_rows);
+-	cu_bar(s, "MENU", "", "A/B");
++	cu_bar(s, CU_ES("MENU", "MEN\xDA"), "", "A/B");
+ 	ui_draw_banner(s);
+ 	return true;
+ }
+@@ -1106,7 +1277,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+ 	tt[0] = 0;
+ 	if (title != NULL)
+ 		cu_upper(tt, sizeof tt, title);
+-	cu_bar(s, "OK", tt, "BACK");
++	cu_bar(s, "OK", tt, CU_ES("BACK", "ATR\xC1S"));
+ 	int cy = h - CU_BAR_H - CU_STRIP_Y + CU_BAR_H / 2;
+ 	if (first > 0)
+ 		for (int k = 0; k < 7; k++)
+@@ -1160,7 +1331,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
+ 		cu_upper(vup, sizeof vup, shown);
+ 		cu_text_px(40, x + tw / 2, y + th - th * 2 / 5, vup, fg, CU_CENTER, tw - 2);
+ 	}
+-	cu_bar(s, "OK", "", "BACK");
++	cu_bar(s, "OK", "", CU_ES("BACK", "ATR\xC1S"));
+ 	ui_draw_banner(s);
+ 	return true;
+ }
+diff --git a/core/ui/font.h b/core/ui/font.h
+index 24d7707..86a6001 100644
+--- a/core/ui/font.h
++++ b/core/ui/font.h
+@@ -31,7 +31,7 @@
+ #define GLYPH_FIRST_EXTRA	0x80
+ #define GLYPH_EXTRA_COUNT	4	// the extras a font can hold; the icons after them are drawn from lines only
+ #define FONT_LATIN1_FIRST	0xA0u
+-#define FONT_LATIN1		CONFIG_LANG_ANY
++#define FONT_LATIN1		(CONFIG_LANG_ANY || CONFIG_LANG_ONLY_ES)
+ 
+ typedef struct {
+ 	uint8_t w, h;		// cell size in pixels; every glyph advances w
+diff --git a/core/ui/i18n.h b/core/ui/i18n.h
+index 9b33f42..7667980 100644
+--- a/core/ui/i18n.h
++++ b/core/ui/i18n.h
+@@ -33,6 +33,16 @@ typedef uint16_t tr_id_t;
+ const char *tr(tr_id_t id);
+ // The English, whatever the language (Find matches it as well as the translation); NULL for TR_NONE
+ const char *tr_en(tr_id_t id);
++#elif CONFIG_LANG_ONLY_ES
++// A Spanish-only build: a mark is its Spanish (tools/i18n.py writes tr_only.h; the English where none), at no cost
++#include "tr_only.h"
++typedef const char *tr_id_t;
++#define TR_NONE		((tr_id_t)0)
++#define TR(k, s)	(TRS_##k)
++#define TRN(k, s)	(TRS_##k)
++#define TRX(k, s)	(s)
++static inline const char *tr(tr_id_t id) { return id; }
++static inline const char *tr_en(tr_id_t id) { return id; }
+ #else
+ typedef const char *tr_id_t;
+ #define TR_NONE		((tr_id_t)0)
 diff --git a/core/ui/ui.c b/core/ui/ui.c
 index e22b688..0a74950 100644
 --- a/core/ui/ui.c
@@ -1673,3 +1895,69 @@ index 53c1053..ffb815b 100644
  	if (strcmp(t, "battery") == 0 && arg != NULL) {
  		battery = (uint8_t)atoi(arg);
  		advance(1100);
+diff --git a/tools/i18n.py b/tools/i18n.py
+index b10df1b..fd332bc 100755
+--- a/tools/i18n.py
++++ b/tools/i18n.py
+@@ -838,6 +838,10 @@ def write_if_changed(path, text):
+ 
+ 
+ KEYS_HEADER = "tr_keys.h"
++# A one-language build (CONFIG_LANG_ONLY_<CODE>): the language's text compiled in where the English would be, with no
++# lookup and no English table (i18n.h's TR, TRN: TRS_<KEY> from this header). Only the languages listed have a switch
++ONLY_HEADER = "tr_only.h"
++ONLY_LANGS = ("es",)
+ 
+ 
+ def generate(out_path, found=None, omit=()):
+@@ -852,6 +856,22 @@ def generate(out_path, found=None, omit=()):
+              "#define TR_KEYS\t\t%d" % (len(ids) + 1), "", "#endif"]
+     write_if_changed(os.path.join(os.path.dirname(os.path.abspath(out_path)), KEYS_HEADER), "\n".join(keys) + "\n")
+ 
++    only = ["// Generated by tools/i18n.py from the marks in core/ and core/ui/lang/*.po; do not edit",
++            "// A one-language build's text (i18n.h): each translated key's text, the English where there is none",
++            "#ifndef TR_ONLY_H", "#define TR_ONLY_H"]
++    english_of = {i: lookup(english[0], english[1], i) for i in range(1, translated)}
++    for code, name, wide_name, latin_name, sw, pairs, blob, offs, wide in built:
++        if code not in ONLY_LANGS or wide:
++            continue
++        only.append("#if CONFIG_LANG_ONLY_%s" % code.upper())
++        only.append("// %s: %d of %d keys translated" % (name, len(pairs), translated - 1))
++        for k, i in sorted(ids.items(), key=lambda kv: kv[1]):
++            if i < translated:
++                only.append("#define TRS_%s\t%s" % (k, c_bytes(pairs.get(i, english_of[i]))))
++        only.append("#endif")
++    only.append("#endif")
++    write_if_changed(os.path.join(os.path.dirname(os.path.abspath(out_path)), ONLY_HEADER), "\n".join(only) + "\n")
++
+     lines = ["// Generated by tools/i18n.py from the marks in core/ and core/ui/lang/*.po; do not edit", ""]
+     langs = [(code, name, wide_name, sw) for code, name, wide_name, _, sw, _, _, _, _ in built]
+     lines.append("#define LANG_STRIDE\t%d" % LANG_STRIDE)
+@@ -884,6 +904,18 @@ def generate(out_path, found=None, omit=()):
+         lines.append("#else")
+         lines.append("#define LANG_%s_NAME\t%s" % (code.upper(), c_bytes(text_to_bytes(latin_name, code))))
+         lines.append("#endif")
++    # A one-language build lists only its language (Settings > Display > Language), the one it starts in
++    first = True
++    for code, name, wide_name, latin_name, sw, pairs, blob, offs, wide in built:
++        if code not in ONLY_LANGS or wide:
++            continue
++        lines.append("#%s CONFIG_LANG_ONLY_%s" % ("if" if first else "elif", code.upper()))
++        lines.append("#define LANG_KNOWN\t1")
++        lines.append("#define LANG_LIST\t{ { \"%s\", %s, true, false, NULL } }" % (code, c_bytes(wide_name)))
++        lines.append("#define LANG_DEFAULT\tLANG_ENGLISH")
++        first = False
++    if not first:
++        lines.append("#else")
+     lines.append("// Every language a catalog exists for, English first; built = its switch is on, wide = its text is UTF-8")
+     lines.append("#define LANG_KNOWN\t%d" % (len(langs) + 1))
+     lines.append("#define LANG_LIST\t{ \\")
+@@ -902,6 +934,8 @@ def generate(out_path, found=None, omit=()):
+     lines.append("#define LANG_DEFAULT\tLANG_ENGLISH")
+     if langs:
+         lines.append("#endif")
++    if not first:
++        lines.append("#endif")
+     if write_if_changed(out_path, "\n".join(lines) + "\n"):
+         print("changed")
+ 

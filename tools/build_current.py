@@ -10,6 +10,7 @@ fetches the AMBE codec.
 The image is TREE/build/dm32/rfoundry_dm32.bin; package it with TREE/tools/release.py.
 """
 import argparse
+import json
 import os
 import re
 import sys
@@ -435,7 +436,29 @@ def prepare(tree, dstar=False):
 			(tree / 'core/ui/capsule_version.h').read_text().replace('#define CAPSULE_VERSION ""',
 										 '#define CAPSULE_VERSION "%s"' % capsule))
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
+	fill_capsule_spanish(tree)
 	run('git', 'submodule', 'update', '--init', '--depth=1', 'third_party/FreeRTOS-Kernel', cwd=tree)
+
+
+def fill_capsule_spanish(tree):
+	"""Give the Spanish catalog the translations it lacks (integration/current/capsule-es.tsv: Capsule's own text and
+	upstream strings not translated yet), so the Spanish menus and the Spanish-only build show no English"""
+	table = {}
+	for line in (PATCH_DIR / 'capsule-es.tsv').read_text(encoding='utf-8').splitlines():
+		if line and not line.startswith('#'):
+			key, text = line.split('\t', 1)
+			table[key] = text
+	code = (
+		'import json, sys; sys.path.insert(0, "tools"); import i18n\n'
+		'table = json.loads(sys.argv[1]); path = "core/ui/lang/es.po"\n'
+		'source, _ = i18n.extract(); headers, entries, refs = i18n.synced(path, source)\n'
+		'out, n = [], 0\n'
+		'for key, msgid, msgstr, fuzzy in entries:\n'
+		'    if (not msgstr or fuzzy) and key in table and not i18n.check_translation(msgid, table[key], key):\n'
+		'        msgstr, fuzzy, n = table[key], False, n + 1\n'
+		'    out.append((key, msgid, msgstr, fuzzy))\n'
+		'i18n.write_po(path, headers, out, refs); print("capsule-es: %d Spanish strings added" % n)\n')
+	run('python3', '-c', code, json.dumps(table), cwd=tree)
 
 
 def check_monitor_cw():
@@ -477,6 +500,8 @@ def main():
 	                help='measured per-board RF profiles for Phase 2 transmit')
 	ap.add_argument('--bench-tx-1p25m', action='store_true',
 	                help='write the 220–230 MHz bench build with a separate name and output directory')
+	ap.add_argument('--language', choices=('en', 'es'), default='en',
+	                help='the radio\'s language: es builds it in Spanish in place of English (no Language choice)')
 	ap.add_argument('--monitor-cw-tests-only', action='store_true',
 	                help='run native Monitor Scan/CW regression tests without fetching or building firmware')
 	args = ap.parse_args()
@@ -484,6 +509,10 @@ def main():
 		ap.error('--p25-phase2-calibration requires --p25-phase2')
 	if args.p25_phase2 and 'p25' in args.without:
 		ap.error('--p25-phase2 requires P25')
+	if args.language == 'es' and args.variant != 'full':
+		ap.error('--language es is built from the full preset only')
+	if args.language == 'es' and 'spanish' in args.with_modules:
+		ap.error('--language es is Spanish already: leave out --with spanish')
 	if set(args.without) & set(args.with_modules):
 		ap.error('the same module cannot be both enabled and disabled')
 	check_monitor_cw()
@@ -526,12 +555,17 @@ def main():
 		version += '-bench-1p25m'
 	custom = args.without or args.with_modules or not args.dstar or args.no_m17 or args.no_mdc1200 or bench_options or args.p25_phase2
 	preset = 'custom' if custom else args.variant
+	# Capsule in Spanish is a preset of its own (config/variants/es.mk names it), which the flasher's Update offers again
+	if args.language == 'es' and not custom:
+		preset = 'es'
 	options = {name: 'n' for key, name in OPTIONAL_MODULES.items() if key in disabled}
 	options['M17'] = 'n' if 'm17' in disabled else 'y'
 	options['MDC1200'] = 'n' if 'mdc1200' in disabled else 'y'
 	options['DSTAR'] = 'y' if dstar else 'n'
 	options.update({name: 'y' if key in args.with_modules or (key in SIGNAL_MODULES and key not in disabled)
 	                else 'n' for key, name in EXPERIMENTAL_MODULES.items()})
+	if args.language == 'es':
+		options.update(LANG_ES='n', LANG_ONLY_ES='y')
 	run('make', '-j%d' % args.jobs, 'BOARD=dm32', 'CROSS=' + args.cross, 'GITVERSION=' + version,
 	    'GITDIRTY=', 'RFOUNDRY_GIT_TIME=' + git_time, 'RFOUNDRY_PRESET=' + preset, *variant, *bench_options,
 	    *(f'CONFIG_{name}={value}' for name, value in options.items()), *dstar_options, *p25_phase2_options, 'all', 'stack-check', cwd=tree)
