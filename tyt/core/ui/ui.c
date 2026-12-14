@@ -173,7 +173,8 @@ static void ui_task(void *arg)
 		ui_svc_boot_text(line1, line2);
 		// the release name when this is one (v26.11), else the commit
 		gfx_frame_begin();
-		ui_draw_splash(board.name, RFOUNDRY_RELEASE[0] != '\0' ? RFOUNDRY_RELEASE : RFOUNDRY_GIT, line1, line2);
+		if (!capsule_splash(RFOUNDRY_RELEASE[0] != '\0' ? RFOUNDRY_RELEASE : RFOUNDRY_GIT, line1, line2))
+			ui_draw_splash(board.name, RFOUNDRY_RELEASE[0] != '\0' ? RFOUNDRY_RELEASE : RFOUNDRY_GIT, line1, line2);
 		gfx_flush();
 	}
 	ui_app_init();
@@ -258,7 +259,8 @@ void ui_boot_splash(void)
 		return;
 	ui_layout_init();
 	gfx_frame_begin();
-	ui_draw_splash(board.name, RFOUNDRY_RELEASE[0] != '\0' ? RFOUNDRY_RELEASE : RFOUNDRY_GIT, "", "");
+	if (!capsule_splash(RFOUNDRY_RELEASE[0] != '\0' ? RFOUNDRY_RELEASE : RFOUNDRY_GIT, "", ""))
+		ui_draw_splash(board.name, RFOUNDRY_RELEASE[0] != '\0' ? RFOUNDRY_RELEASE : RFOUNDRY_GIT, "", "");
 	gfx_flush();
 }
 

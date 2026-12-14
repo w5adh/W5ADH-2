@@ -414,6 +414,8 @@ def prepare(tree, dstar=False):
 	run('git', 'apply', '--binary', PATCH_DIR / 'dual-watch-zone-key-docs.patch', cwd=tree)
 	# Custom bubble UI style (Settings > Display > Visual style > Custom)
 	run('git', 'apply', '--binary', PATCH_DIR / 'custom-ui.patch', cwd=tree)
+	# Capsule startup screen: the logo when the owner hasn't loaded a startup image of their own
+	run('git', 'apply', '--binary', PATCH_DIR / 'capsule-splash.patch', cwd=tree)
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	run('git', 'submodule', 'update', '--init', '--depth=1', 'third_party/FreeRTOS-Kernel', cwd=tree)
 

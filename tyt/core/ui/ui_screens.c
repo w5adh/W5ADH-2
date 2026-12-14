@@ -4805,3 +4805,6 @@ void ui_draw_diag(const radio_view_t *v, uint32_t keys, int32_t enc_total, uint8
 		ui_col.idle);
 }
 #endif
+
+// The Capsule startup screen
+#include "capsule_splash.inc"
