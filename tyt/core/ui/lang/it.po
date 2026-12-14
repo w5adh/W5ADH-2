@@ -1558,6 +1558,11 @@ msgid "Last caller"
 msgstr "Ultimo chiamante"
 
 #: core/ui/ui_menus.c
+msgctxt "TITLE_FAVORITES"
+msgid "Favorites"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "TITLE_ZONES"
 msgid "Zones"
 msgstr "Zone"
@@ -1578,9 +1583,9 @@ msgid "Channels: not in this build"
 msgstr "Canali: non in questa build"
 
 #: core/ui/ui_menus.c
-msgctxt "HINT_1_7_OPEN_BACK"
-msgid "1-7 open  Back"
-msgstr "1-7 apri  Indietro"
+msgctxt "HINT_1_8_OPEN_BACK"
+msgid "1-8 open  Back"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "ACT_ROW_TALK_TO"
@@ -2216,6 +2221,46 @@ msgstr "{OK dettagli  # vai  0-9 cerca|OK dettagli  # vai}"
 msgctxt "CHAN_EMPTY_NO_CHANNELS"
 msgid "No channels"
 msgstr "Nessun canale"
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_ROW_ADD_CURRENT"
+msgid "Add this channel"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_NOT_A_CHANNEL"
+msgid "Not on a channel"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_BUSY"
+msgid "Saving, try again"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_ALREADY"
+msgid "Already a favorite"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_FULL"
+msgid "Favorites full: hold OK on one to remove it"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_ADDED"
+msgid "Added to Favorites"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_REMOVED"
+msgid "Removed from Favorites"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_HINT"
+msgid "{OK go  hold OK remove  Back|OK go  hold OK remove}"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "CHAN_TITLE_NEW"

@@ -1560,6 +1560,11 @@ msgid "Last caller"
 msgstr "最近来电"
 
 #: core/ui/ui_menus.c
+msgctxt "TITLE_FAVORITES"
+msgid "Favorites"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "TITLE_ZONES"
 msgid "Zones"
 msgstr "区域"
@@ -1580,9 +1585,9 @@ msgid "Channels: not in this build"
 msgstr "信道：本版本无"
 
 #: core/ui/ui_menus.c
-msgctxt "HINT_1_7_OPEN_BACK"
-msgid "1-7 open  Back"
-msgstr "1-7 打开  返回"
+msgctxt "HINT_1_8_OPEN_BACK"
+msgid "1-8 open  Back"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "ACT_ROW_TALK_TO"
@@ -2218,6 +2223,46 @@ msgstr "{OK 详情  # 进入  0-9 查找|OK 详情  # 进入}"
 msgctxt "CHAN_EMPTY_NO_CHANNELS"
 msgid "No channels"
 msgstr "无信道"
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_ROW_ADD_CURRENT"
+msgid "Add this channel"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_NOT_A_CHANNEL"
+msgid "Not on a channel"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_BUSY"
+msgid "Saving, try again"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_ALREADY"
+msgid "Already a favorite"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_FULL"
+msgid "Favorites full: hold OK on one to remove it"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_ADDED"
+msgid "Added to Favorites"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_REMOVED"
+msgid "Removed from Favorites"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_HINT"
+msgid "{OK go  hold OK remove  Back|OK go  hold OK remove}"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "CHAN_TITLE_NEW"

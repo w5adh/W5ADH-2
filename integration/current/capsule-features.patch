@@ -267,10 +267,215 @@ index 7c74eec..e7cb110 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index d057f4b..ff34b7e 100644
+index d057f4b..8a18ded 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
-@@ -9072,6 +9072,19 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
+@@ -112,14 +112,16 @@ void item_num_set(ui_item_t *it, uint16_t n)
+ 
+ // ======================= Hub =======================
+ 
+-enum { HUB_LAST_CALLER, HUB_CONTACTS, HUB_MESSAGES, HUB_RECENT, HUB_ZONES, HUB_CHANNELS, HUB_TOOLS, HUB_SETTINGS };
++// Capsule: Favorites is 4, and Zones to Settings 5 to 8
++enum { HUB_LAST_CALLER, HUB_CONTACTS, HUB_MESSAGES, HUB_RECENT, HUB_FAVORITES, HUB_ZONES, HUB_CHANNELS, HUB_TOOLS,
++       HUB_SETTINGS };
+ 
+ static bool hub_has_last(void)
+ {
+ 	return !ui_has_action(ACT_CONTEXT);	// few-key boards: "Last caller" stands in for CONTEXT (7.5)
+ }
+ 
+-static uint16_t hub_count(void) { return hub_has_last() ? 8 : 7; }
++static uint16_t hub_count(void) { return hub_has_last() ? 9 : 8; }
+ 
+ static uint8_t hub_entry(uint16_t i)
+ {
+@@ -129,7 +131,8 @@ static uint8_t hub_entry(uint16_t i)
+ static void hub_item(uint16_t i, ui_item_t *it)
+ {
+ 	static const tr_id_t names[] = { TRN(HUB_ROW_LAST_CALLER, "Last caller"), TRN(TITLE_CONTACTS, "Contacts"),
+-		TRN(TITLE_MESSAGES, "Messages"), TRN(TITLE_RECENT, "Recent"), TRN(TITLE_ZONES, "Zones"),
++		TRN(TITLE_MESSAGES, "Messages"), TRN(TITLE_RECENT, "Recent"), TRN(TITLE_FAVORITES, "Favorites"),
++		TRN(TITLE_ZONES, "Zones"),
+ 		TRN(TITLE_CHANNELS, "Channels"), TRN(TITLE_TOOLS, "Tools"), TRN(TITLE_SETTINGS, "Settings") };
+ 	uint8_t e = hub_entry(i);
+ 	str_copy(it->label, sizeof it->label, tr(names[e]));
+@@ -155,8 +158,13 @@ static const ui_recent_t *recent_for_mode(uint16_t index, uint8_t mode);
+ 
+ static void hub_select(uint16_t i, bool hold)
+ {
+-	static const uint8_t scr[] = { SCR_RECENT, SCR_CONTACTS, SCR_MESSAGES, SCR_RECENT, SCR_ZONES, SCR_CHANNELS,
+-				       SCR_TOOLS, SCR_SETTINGS };
++	static const uint8_t scr[] = { SCR_RECENT, SCR_CONTACTS, SCR_MESSAGES, SCR_RECENT,
++#if CONFIG_ZONE_EDIT
++				       SCR_FAVORITES,
++#else
++				       SCR_RECENT,
++#endif
++				       SCR_ZONES, SCR_CHANNELS, SCR_TOOLS, SCR_SETTINGS };
+ 	(void)hold;
+ 	uint8_t e = hub_entry(i);
+ 	if (e == HUB_LAST_CALLER) {
+@@ -170,7 +178,7 @@ static void hub_select(uint16_t i, bool hold)
+ 		ui_open_actions(&t);
+ 		return;
+ 	}
+-	if (!CONFIG_CHANNEL_LIST && e == HUB_CHANNELS) {
++	if ((!CONFIG_CHANNEL_LIST && e == HUB_CHANNELS) || (!CONFIG_ZONE_EDIT && e == HUB_FAVORITES)) {
+ 		// the numbers stay the same in every build
+ 		ui_toast(TR(WHY_CHANNELS_NOT_IN_BUILD, "Channels: not in this build"));
+ 		return;
+@@ -179,7 +187,7 @@ static void hub_select(uint16_t i, bool hold)
+ }
+ 
+ static const ui_scr_def_t hub_screen = {
+-	.name = "hub", .flags = SF_LIST | SF_NUMBERED | SF_FIELD, .hint = TRN(HINT_1_7_OPEN_BACK, "1-7 open  Back"),
++	.name = "hub", .flags = SF_LIST | SF_NUMBERED | SF_FIELD, .hint = TRN(HINT_1_8_OPEN_BACK, "1-8 open  Back"),
+ 	.count = hub_count, .item = hub_item, .select = hub_select,
+ };
+ 
+@@ -2978,6 +2986,141 @@ static const ui_scr_def_t chlist_screen = {
+ 		.raw_each = chlist_raw_each, .raw_used = chlist_raw_used },
+ };
+ 
++#if CONFIG_ZONE_EDIT
++// ======================= Capsule Favorites (hub 4) =======================
++// The channels of the zone named "Favorites", made the first time a channel is added: kept in the codeplug like any
++// zone, so the CPS edits it and it scans. The first row adds the channel the radio is on; OK on a favorite goes to
++// it in the Favorites zone (up and down on Home then step through the favorites); hold OK takes it out of the zone
++#define FAV_ZONE_NAME	"Favorites"
++static zone_t fav_z;
++static int32_t fav_zone = -1;		// the Favorites zone's index, -1 none
++static uint16_t fav_adding;		// a channel to add once the new Favorites zone is written, 0 none
++
++static int32_t fav_find(void)
++{
++	char name[CODEPLUG_NAME_LEN + 1];
++	uint16_t n = codeplug_zone_count();
++	for (uint16_t i = 0; i < n; i++)
++		if (codeplug_zone_name(i, name) && strcmp(name, FAV_ZONE_NAME) == 0)
++			return i;
++	return -1;
++}
++
++static uint16_t fav_count(void)
++{
++	fav_zone = fav_find();
++	if (fav_adding != 0 && !ui_svc_zone_pending() && fav_zone >= 0 && codeplug_zone((uint16_t)fav_zone, &fav_z)) {
++		// the zone made for the first favorite is written: the channel goes in
++		zone_op_t *op = ze_op_new(ZONE_OP_INSERT, fav_z.count);
++		op->zone = (uint16_t)fav_zone;
++		op->channel = fav_adding;
++		ui_svc_zone_edit(op);
++		fav_adding = 0;
++		fav_zone = fav_find();
++	}
++	if (fav_zone < 0 || !codeplug_zone((uint16_t)fav_zone, &fav_z))
++		fav_z.count = 0;
++	return (uint16_t)(fav_z.count + 1u);
++}
++
++static void fav_item(uint16_t i, ui_item_t *it)
++{
++	static channel_t ch;
++	if (i == 0) {
++		str_copy(it->label, sizeof it->label, TR(FAV_ROW_ADD_CURRENT, "Add this channel"));
++		return;
++	}
++	if (i > fav_z.count)
++		return;
++	uint16_t num = fav_z.channels[i - 1u];
++	item_num(it, i);
++	if (!codeplug_channel(num, &ch)) {
++		ch_label(num, "?", it->label, sizeof it->label);
++		it->flags |= UI_ITEM_DIM;
++		return;
++	}
++	str_copy(it->label, sizeof it->label, ch.name);
++	sbuf_t b;
++	sb_init(&b, it->value, sizeof it->value);
++	if (!sb_channel_row(&b, num, &ch))
++		it->flags |= UI_ITEM_DIM;
++	if (num == chlist_current())
++		it->flags |= UI_ITEM_TEMP;	// the channel we are on
++}
++
++static void fav_add_current(void)
++{
++	uint16_t cur = chlist_current();
++	if (cur == 0) {
++		ui_toast(TR(FAV_TOAST_NOT_A_CHANNEL, "Not on a channel"));
++		return;
++	}
++	if (ui_svc_zone_pending() || fav_adding != 0) {
++		ui_toast(TR(FAV_TOAST_BUSY, "Saving, try again"));
++		return;
++	}
++	if (fav_zone >= 0 && zone_list_find(&fav_z, cur) >= 0) {
++		ui_toast(TR(FAV_TOAST_ALREADY, "Already a favorite"));
++		return;
++	}
++	if (fav_zone >= 0 && fav_z.count >= CODEPLUG_ZONE_MAX) {
++		ui_toast(TR(FAV_TOAST_FULL, "Favorites full: hold OK on one to remove it"));
++		return;
++	}
++	zone_op_t *op;
++	if (fav_zone < 0) {
++		// the first favorite: make the zone, and add the channel once it's written (fav_count)
++		op = ze_op_new(ZONE_OP_NEW, 0);
++		strcpy(op->name, FAV_ZONE_NAME);
++		fav_adding = cur;
++	} else {
++		op = ze_op_new(ZONE_OP_INSERT, fav_z.count);
++		op->zone = (uint16_t)fav_zone;
++		op->channel = cur;
++	}
++	if (!ui_svc_zone_edit(op)) {
++		fav_adding = 0;
++		ui_toast(TR(FAV_TOAST_BUSY, "Saving, try again"));
++		return;
++	}
++	ui_toast(TR(FAV_TOAST_ADDED, "Added to Favorites"));
++}
++
++static void fav_select(uint16_t i, bool hold)
++{
++	if (i == 0) {
++		fav_add_current();
++		return;
++	}
++	if (fav_zone < 0 || i > fav_z.count)
++		return;
++	uint16_t pos = (uint16_t)(i - 1u);
++	if (hold) {
++		zone_op_t *op = ze_op_new(ZONE_OP_REMOVE, pos);
++		op->zone = (uint16_t)fav_zone;
++		if (ui_svc_zone_edit(op))
++			ui_toast(TR(FAV_TOAST_REMOVED, "Removed from Favorites"));
++		return;
++	}
++	if (ch_locked(fav_z.channels[pos]))
++		return;
++	const radio_view_t *v = ui_view();
++	if (v->vfo)
++		radio_req_vfo(false);
++	if (v->zone_index != (uint16_t)fav_zone)
++		radio_req_zone((uint16_t)fav_zone);
++	radio_req_zone_pos(pos);
++	ui_go_home();
++}
++
++static const ui_scr_def_t favorites_screen = {
++	.name = "favorites", .flags = SF_LIST | SF_NUMBERED | SF_FIELD, .prefix = TRN(TITLE_FAVORITES, "Favorites"),
++	.hint = TRN(FAV_HINT, TEXT_ALT_OPEN "OK go  hold OK remove  Back" TEXT_ALT_NEXT "OK go  hold OK remove"
++		TEXT_ALT_CLOSE),
++	.count = fav_count, .item = fav_item, .select = fav_select,
++};
++#endif
++
+ // ======================= One channel's settings, edited in place (ui.md 2.1) =======================
+ // Without CONFIG_CHANNEL_EDIT the rows are read only and OK goes to the channel
+ 
+@@ -9072,6 +9215,19 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
  	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
  	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline") };
@@ -290,7 +495,7 @@ index d057f4b..ff34b7e 100644
  #endif
  static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
  	UI_THEME_BLACK_ORANGE };
-@@ -9392,6 +9405,11 @@ static const set_item_t s_display[] = {
+@@ -9392,6 +9548,11 @@ static const set_item_t s_display[] = {
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home estilo", UI_SET_CLASSIC_STYLE,
  		v_style, n_style),
@@ -302,6 +507,50 @@ index d057f4b..ff34b7e 100644
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
  	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
+@@ -11043,6 +11204,9 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+ 	[SCR_MESSAGES] = &messages_screen, [SCR_MESSAGE] = &message_screen, [SCR_COMPOSE] = &compose_screen,
+ 	[SCR_MESSAGE_READ] = &message_read_screen,
+ 	[SCR_RECENT] = &recent_screen, [SCR_ZONES] = &channels_screen, [SCR_ZONE] = &zone_screen,
++#if CONFIG_ZONE_EDIT
++	[SCR_FAVORITES] = &favorites_screen,
++#endif
+ 	#if CONFIG_MONITOR_SCAN
+ 	[SCR_AUTO_SITE] = &auto_site_screen,
+ #endif
+diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
+index 81073bd..7af8bb9 100644
+--- a/core/ui/ui_nav.h
++++ b/core/ui/ui_nav.h
+@@ -84,6 +84,9 @@ typedef enum {
+ #endif
+ #if CONFIG_MONITOR_SCAN
+ 	SCR_AUTO_SITE,
++#endif
++#if CONFIG_ZONE_EDIT
++	SCR_FAVORITES,			// Capsule Favorites (hub 4): up to 8 channels, OK tunes
+ #endif
+ 	SCR_COUNT
+ } ui_scr_t;
+diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
+index 8185181..efa5eef 100644
+--- a/core/ui/ui_screens.c
++++ b/core/ui/ui_screens.c
+@@ -5498,10 +5498,11 @@ static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, c
+     case '1': idx = 0; break;
+     case '2': idx = 1; break;
+     case '3': idx = 2; break;
+-    case '4': idx = 4; break;
+-    case '5': idx = 5; break;
+-    case '6': idx = 6; break;
+-    case '7': idx = 3; break;
++    // Capsule: Favorites is 4 (no picture of its own), Zones to Settings 5 to 8
++    case '5': idx = 4; break;
++    case '6': idx = 5; break;
++    case '7': idx = 6; break;
++    case '8': idx = 3; break;
+     default: return x;
+     }
+     int sz = row_h - 2;
 diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
 index 38086d4..cf56918 100644
 --- a/core/ui/ui_screens.h

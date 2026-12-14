@@ -49,6 +49,9 @@ typedef enum {
 #if CONFIG_BACKLIGHT_TEST
 	SCR_BL_TEST,			// Settings > Advanced > Backlight tests
 #endif
+#if CONFIG_ZONE_EDIT
+	SCR_FAVORITES,			// Capsule Favorites (hub 4): the channels of the zone named Favorites
+#endif
 	SCR_COUNT
 } ui_scr_t;
 
