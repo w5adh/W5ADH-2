@@ -31,7 +31,8 @@ OPTIONAL_MODULES = {
 	'nxdn': 'NXDN', 'p25': 'P25', 'rssi-graph': 'RSSI_GRAPH', 'ysf': 'YSF',
 	**SIGNAL_MODULES,
 }
-EXPERIMENTAL_MODULES = {'monitor-scan': 'MONITOR_SCAN', 'cw': 'CW', 'satellite': 'SATELLITE_TLE'}
+# Capsule leaves the Spanish menus out by default to make room for its own features; --with spanish puts them back
+EXPERIMENTAL_MODULES = {'monitor-scan': 'MONITOR_SCAN', 'cw': 'CW', 'satellite': 'SATELLITE_TLE', 'spanish': 'LANG_ES'}
 PATCHES = (
 	'base.patch', 'channel-aes-ysf.patch', 'vfo-rx-bands.patch', 'ysf-tx-pcm.patch',
 	'ysf-vfo-identity.patch',
@@ -423,8 +424,8 @@ def prepare(tree, dstar=False):
 	# the Capsule release number for the startup screen (CAPSULE_VERSION, set by .github/workflows/capsule.yml)
 	capsule = os.environ.get('CAPSULE_VERSION', '')
 	if capsule:
-		if not re.fullmatch(r'[0-9]+\.[0-9]+', capsule):
-			sys.exit('CAPSULE_VERSION=%s is not a release number like 2.0' % capsule)
+		if not re.fullmatch(r'[0-9]+\.[0-9]+(\.[0-9]+)?', capsule):
+			sys.exit('CAPSULE_VERSION=%s is not a release number like 2.0 or 2.1.1' % capsule)
 		(tree / 'core/ui/capsule_version.h').write_text(
 			(tree / 'core/ui/capsule_version.h').read_text().replace('#define CAPSULE_VERSION ""',
 										 '#define CAPSULE_VERSION "%s"' % capsule))

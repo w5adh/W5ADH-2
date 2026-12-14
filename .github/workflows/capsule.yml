@@ -6,9 +6,11 @@
 # The web flasher (w5adh/w5adh-flasher, Sync firmware) installs the newest release within 30 minutes.
 name: Capsule release
 
+# A push to a capsule-* branch builds everything (the DM-1701 test image too) without publishing a release: the images
+# are the run's artifacts, for trying a release before it goes out.
 on:
   push:
-    branches: [main]
+    branches: [main, 'capsule-*']
     # a change to the text or the brand files alone makes no new release
     paths-ignore: ['**.md', 'brand/**', 'LICENSE*']
   workflow_dispatch:
@@ -39,15 +41,20 @@ jobs:
           INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
           set -eu
+          # capsule-next.txt names the next release when it isn't simply the next minor (2.1.1); once that release
+          # exists the numbering goes on as usual
+          NEXT=$(tr -d ' \r\n' < capsule-next.txt 2>/dev/null || true)
           if [ -n "${INPUT_VERSION:-}" ]; then
             V="$INPUT_VERSION"
+          elif [ -n "$NEXT" ] && ! gh release view "Capsule_v$NEXT" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            V="$NEXT"
           else
             MAJOR=$(tr -d ' \r\n' < capsule-major.txt)
             LAST=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' |
               sed -n "s/^Capsule_v$MAJOR\.\([0-9][0-9]*\)$/\1/p" | sort -n | tail -1)
             V="$MAJOR.$(( ${LAST:--1} + 1 ))"
           fi
-          echo "$V" | grep -Eq '^[0-9]+\.[0-9]+$' || { echo "not a release number: $V"; exit 1; }
+          echo "$V" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' || { echo "not a release number: $V"; exit 1; }
           if gh release view "Capsule_v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Capsule_v$V already exists"; exit 1
           fi
@@ -113,6 +120,8 @@ jobs:
     timeout-minutes: 90
     env:
       CAPSULE_VERSION: ${{ needs.version.outputs.version }}
+      # no Spanish menus (make reads it for the build and for release.py's print-config alike)
+      CONFIG_LANG_ES: n
     steps:
       - uses: actions/checkout@v4
 
@@ -130,7 +139,9 @@ jobs:
           sed -i "s/#define CAPSULE_VERSION \"\"/#define CAPSULE_VERSION \"$CAPSULE_VERSION\"/" core/ui/capsule_version.h
           grep -q "CAPSULE_VERSION \"$CAPSULE_VERSION\"" core/ui/capsule_version.h
           sh tools/install-arm-toolchain.sh
-          for b in md380 mduv380; do make BOARD=$b -j4; done
+          # Capsule leaves the Spanish menus out to make room for its own features. The DM-1701 image is a test build,
+          # never published (below)
+          for b in md380 mduv380 dm1701; do make BOARD=$b -j4; done
 
       - name: Package
         working-directory: tyt
@@ -142,19 +153,36 @@ jobs:
           done
           ls -l "$GITHUB_WORKSPACE/dist"
           (cd "$GITHUB_WORKSPACE/dist" && sha256sum -c SHA256SUMS)
+          # the DM-1701 test image, kept apart from the release: sent on request to people testing it
+          mkdir -p "$GITHUB_WORKSPACE/dm1701-test"
+          python3 tools/release.py --board dm1701 --version "$CAPSULE_VERSION" --git "$GITHUB_SHA" --out "$GITHUB_WORKSPACE/dm1701-test"
+          ls -l "$GITHUB_WORKSPACE/dm1701-test"
 
       - uses: actions/upload-artifact@v4
         with:
           name: tyt
           path: dist/*
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Capsule-DM-1701-TEST-untested
+          path: dm1701-test/*
+          retention-days: 90
+
   release:
     needs: [version, dm32, tyt]
+    # only main publishes; a capsule-* branch stops at its artifacts
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
-          path: parts
+          name: dm32
+          path: parts/dm32
+      - uses: actions/download-artifact@v4
+        with:
+          name: tyt
+          path: parts/tyt
       - name: Publish Capsule_v${{ needs.version.outputs.version }}
         env:
           GH_TOKEN: ${{ github.token }}
