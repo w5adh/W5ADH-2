@@ -11,6 +11,8 @@ The image is TREE/build/dm32/rfoundry_dm32.bin; package it with TREE/tools/relea
 """
 import argparse
 import os
+import re
+import sys
 import shutil
 from pathlib import Path
 import subprocess
@@ -416,6 +418,14 @@ def prepare(tree, dstar=False):
 	run('git', 'apply', '--binary', PATCH_DIR / 'custom-ui.patch', cwd=tree)
 	# Capsule startup screen: the logo when the owner hasn't loaded a startup image of their own
 	run('git', 'apply', '--binary', PATCH_DIR / 'capsule-splash.patch', cwd=tree)
+	# the Capsule release number for the startup screen (CAPSULE_VERSION, set by .github/workflows/capsule.yml)
+	capsule = os.environ.get('CAPSULE_VERSION', '')
+	if capsule:
+		if not re.fullmatch(r'[0-9]+\.[0-9]+', capsule):
+			sys.exit('CAPSULE_VERSION=%s is not a release number like 2.0' % capsule)
+		(tree / 'core/ui/capsule_version.h').write_text(
+			(tree / 'core/ui/capsule_version.h').read_text().replace('#define CAPSULE_VERSION ""',
+										 '#define CAPSULE_VERSION "%s"' % capsule))
 	run('python3', tree / 'tools/i18n.py', '--sync', cwd=tree)
 	run('git', 'submodule', 'update', '--init', '--depth=1', 'third_party/FreeRTOS-Kernel', cwd=tree)
 

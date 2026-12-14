@@ -23,16 +23,17 @@ index 0000000..54b7fa3
 +#endif
 diff --git a/core/ui/capsule_splash.inc b/core/ui/capsule_splash.inc
 new file mode 100644
-index 0000000..1bfee14
+index 0000000..41ba274
 --- /dev/null
 +++ b/core/ui/capsule_splash.inc
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,80 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Copyright (c) 2026 W5ADH
 +// The Capsule startup screen (included at the end of ui_screens.c): the logo (capsule_logo.h, made by
 +// tools/gen_capsule_logo.py), the owner's boot text and the version, on black. A display too small or mono for the
 +// logo keeps the radio's own splash: capsule_splash() returns false and draws nothing.
 +#include "capsule_logo.h"
++#include "capsule_version.h"
 +
 +#define CAPSULE_TAN	RGB565(0xD8, 0xC3, 0xA0)
 +#define CAPSULE_DIM	RGB565(0x8A, 0x84, 0x7C)
@@ -97,12 +98,27 @@ index 0000000..1bfee14
 +	y += logo_h + gap;
 +	capsule_line(line1, &y);
 +	capsule_line(line2, &y);
++	// the Capsule release ("Capsule v2.0") when the build is one, else the firmware's version
++	if (CAPSULE_VERSION[0] != '\0')
++		version = "Capsule v" CAPSULE_VERSION;
 +	if (version != NULL && version[0] != '\0') {
 +		const font_t *f = ui_layout.tiny;
 +		gfx_text(f, (w - gfx_text_width(f, version)) / 2, h - f->h - 4, version, CAPSULE_DIM);
 +	}
 +	return true;
 +}
+diff --git a/core/ui/capsule_version.h b/core/ui/capsule_version.h
+new file mode 100644
+index 0000000..278a574
+--- /dev/null
++++ b/core/ui/capsule_version.h
+@@ -0,0 +1,6 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (c) 2026 W5ADH
++// The Capsule release number the startup screen shows ("Capsule v2.0"). Empty here: the release workflow
++// (.github/workflows/capsule.yml) writes the number in before it builds, so a build of your own shows the
++// firmware's version instead.
++#define CAPSULE_VERSION ""
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
 index ffb62df..8185181 100644
 --- a/core/ui/ui_screens.c

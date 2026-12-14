@@ -4,6 +4,7 @@
 // tools/gen_capsule_logo.py), the owner's boot text and the version, on black. A display too small or mono for the
 // logo keeps the radio's own splash: capsule_splash() returns false and draws nothing.
 #include "capsule_logo.h"
+#include "capsule_version.h"
 
 #define CAPSULE_TAN	RGB565(0xD8, 0xC3, 0xA0)
 #define CAPSULE_DIM	RGB565(0x8A, 0x84, 0x7C)
@@ -68,6 +69,9 @@ bool capsule_splash(const char *version, const char *line1, const char *line2)
 	y += logo_h + gap;
 	capsule_line(line1, &y);
 	capsule_line(line2, &y);
+	// the Capsule release ("Capsule v2.0") when the build is one, else the firmware's version
+	if (CAPSULE_VERSION[0] != '\0')
+		version = "Capsule v" CAPSULE_VERSION;
 	if (version != NULL && version[0] != '\0') {
 		const font_t *f = ui_layout.tiny;
 		gfx_text(f, (w - gfx_text_width(f, version)) / 2, h - f->h - 4, version, CAPSULE_DIM);
