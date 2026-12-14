@@ -2608,15 +2608,101 @@ void ui_app_set_view(const radio_view_t *v)
 
 // noinline: LTO inlines it into ui_task or not by how the build's partitions fall, and inlined, its frame (the
 // events' banner text and buffers) sits under every key path as well
-// ======================= Capsule: signal report =======================
+// ======================= Capsule: signal report and Logbook =======================
 // After a call heard (squelch open at least 1.5 s), the hint row shows how strong it came in for a few seconds: the
-// S-unit on the VHF/UHF scale (IARU Region 1: S9 is -93 dBm, 6 dB a unit, S9 at most) and the average in dBm.
-// Settings > Display > Signal report turns it off
+// S-unit and the average in dBm (Settings > Display > Signal report turns it off). A digital call with a caller goes
+// in the Logbook (hub 3): who, mode, channel, when, how long and how strong
 #define SIGNAL_REPORT_MS	4000u
 static char signal_text[32];
-static uint32_t signal_sum_n, signal_from;
+static uint32_t signal_sum_n;
 static int32_t signal_sum;
+static uint32_t signal_from;
 static bool signal_rx;
+static ui_logbook_t logbook[UI_LOGBOOK_MAX], log_now;	// newest first; the call being heard
+static uint8_t logbook_n;
+
+uint8_t ui_logbook_count(void) { return logbook_n; }
+
+const ui_logbook_t *ui_logbook_get(uint8_t i) { return i < logbook_n ? &logbook[i] : NULL; }
+
+void ui_sb_signal(sbuf_t *b, int32_t dbm)
+{
+	// above S9 the dBm tells how far (the Bubble font has no '+' for "S9+20")
+	int32_t s = dbm >= -93 ? 9 : 9 - (-93 - dbm + 3) / 6;
+	sb_chr(b, 'S');
+	sb_u32(b, (uint32_t)(s < 0 ? 0 : s), 1);
+	sb_chr(b, ' ');
+	sb_i32(b, dbm);
+	sb_str(b, " dBm");
+}
+
+// The caller of the call being heard, into log_now (who, and DMR's IDs); false: no caller (FM, or not decoded yet)
+static bool log_caller(const radio_view_t *v)
+{
+	sbuf_t b;
+	sb_init(&b, log_now.who, sizeof log_now.who);
+	switch (v->ch.mode) {
+#if CONFIG_DMR
+	case RADIO_MODE_DMR: {
+		const radio_dmr_call_t *c = &v->dmr.call;
+		if (c->src == 0)
+			return false;
+		if (c->src_name[0] != '\0')
+			sb_str(&b, c->src_name);
+		else if (!ui_sb_gw_caller(&b, c->src))
+			sb_u32(&b, c->src, 1);
+		log_now.src = c->src;
+		log_now.dst = c->dst;
+		log_now.group = c->group;
+		log_now.to_us = c->to_us;
+		break;
+	}
+#endif
+#if CONFIG_P25
+	case RADIO_MODE_P25:
+		if (!(v->p25.flags & RADIO_P25_RX) || v->p25.src == 0)
+			return false;
+		sb_u32(&b, v->p25.src, 1);
+		break;
+#endif
+#if CONFIG_NXDN
+	case RADIO_MODE_NXDN:
+		if (!(v->nxdn.flags & RADIO_NXDN_RX) || v->nxdn.src == 0)
+			return false;
+		sb_u32(&b, v->nxdn.src, 1);
+		break;
+#endif
+	default:
+		return false;
+	}
+	return log_now.who[0] != '\0';
+}
+
+static void logbook_add(const radio_view_t *v, int32_t dbm)
+{
+	log_now.mode = v->ch.mode;
+	log_now.ms = now;
+	log_now.secs = (uint16_t)((now - signal_from) / 1000u);
+	log_now.dbm = (int16_t)dbm;
+	str_copy(log_now.ch, sizeof log_now.ch, v->vfo ? "VFO" : v->ch.name);
+	log_now.utc_hms = 0xFFFFFFFFu;
+#if CONFIG_GPS
+	ui_position_t pos;
+	if (ui_svc_position(&pos) && pos.fix)
+		log_now.utc_hms = pos.utc_hms;
+#endif
+	if (logbook_n > 0 && strcmp(logbook[0].who, log_now.who) == 0 && logbook[0].mode == log_now.mode &&
+	    now - logbook[0].ms < 3000u) {
+		// the same caller again within 3 s (a short drop in the middle of an over): one entry, made longer
+		logbook[0].secs = (uint16_t)(logbook[0].secs + log_now.secs);
+		logbook[0].ms = now;
+		return;
+	}
+	if (logbook_n < UI_LOGBOOK_MAX)
+		logbook_n++;
+	memmove(&logbook[1], &logbook[0], (size_t)(logbook_n - 1u) * sizeof logbook[0]);
+	logbook[0] = log_now;
+}
 
 static void signal_tick(const radio_view_t *v)
 {
@@ -2626,29 +2712,32 @@ static void signal_tick(const radio_view_t *v)
 			signal_from = now;
 			signal_sum = 0;
 			signal_sum_n = 0;
+			memset(&log_now, 0, sizeof log_now);
 		}
 		if (v->rssi_dbm < 0 && signal_sum_n < 100000u) {
 			signal_sum += v->rssi_dbm;
 			signal_sum_n++;
+		}
+		if (!v->hotspot) {
+			ui_logbook_t keep = log_now;
+			if (!log_caller(v))
+				log_now = keep;	// a caller once decoded stays for the call
 		}
 		return;
 	}
 	if (!signal_rx)
 		return;
 	signal_rx = false;
+	int32_t dbm = signal_sum_n != 0 ? signal_sum / (int32_t)signal_sum_n : 0;
+	if (log_now.who[0] != '\0' && now - signal_from >= 500u)
+		logbook_add(v, dbm);
 	if (signal_sum_n == 0 || now - signal_from < 1500u || v->state == RS_TX ||
 	    ui_svc_setting_get(UI_SET_SIGNAL_REPORT) == 0)
 		return;
-	int32_t dbm = signal_sum / (int32_t)signal_sum_n;
-	int32_t s = dbm >= -93 ? 9 : 9 - (-93 - dbm + 3) / 6;	// above S9 the dBm tells how far
 	sbuf_t b;
 	sb_init(&b, signal_text, sizeof signal_text);
 	sb_str(&b, TR(SIGNAL_REPORT_PREFIX, "Signal "));
-	sb_chr(&b, 'S');
-	sb_u32(&b, (uint32_t)(s < 0 ? 0 : s), 1);
-	sb_chr(&b, ' ');
-	sb_i32(&b, dbm);
-	sb_str(&b, " dBm");
+	ui_sb_signal(&b, dbm);
 	ui_toast(signal_text);
 	toast_until = now + SIGNAL_REPORT_MS;
 }

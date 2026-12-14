@@ -1558,6 +1558,11 @@ msgid "Last caller"
 msgstr "Dernier appelant"
 
 #: core/ui/ui_menus.c
+msgctxt "TITLE_LOGBOOK"
+msgid "Logbook"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "TITLE_FAVORITES"
 msgid "Favorites"
 msgstr ""
@@ -1871,6 +1876,46 @@ msgstr "Privé"
 msgctxt "RECENT_HINT"
 msgid "PTT talk  # more  Back"
 msgstr "PTT parl. #+  Ret"
+
+#: core/ui/ui_menus.c
+msgctxt "LOG_HINT"
+msgid "{OK details  PTT talk  # more|OK details  Back}"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "LOG_ROW_WHO"
+msgid "Caller"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "LOG_ROW_MODE"
+msgid "Mode"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "LOG_ROW_TO"
+msgid "To"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "LOG_ROW_CHANNEL"
+msgid "Channel"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "LOG_ROW_WHEN"
+msgid "Heard"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "LOG_ROW_LENGTH"
+msgid "Length"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "LOG_ROW_SIGNAL"
+msgid "Signal"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "ZONE_ROW_CREATE"

@@ -100,7 +100,7 @@ static uint8_t hub_entry(uint16_t i)
 static void hub_item(uint16_t i, ui_item_t *it)
 {
 	static const tr_id_t names[] = { TRN(HUB_ROW_LAST_CALLER, "Last caller"), TRN(TITLE_CONTACTS, "Contacts"),
-		TRN(TITLE_MESSAGES, "Messages"), TRN(TITLE_RECENT, "Recent"), TRN(TITLE_FAVORITES, "Favorites"),
+		TRN(TITLE_MESSAGES, "Messages"), TRN(TITLE_LOGBOOK, "Logbook"), TRN(TITLE_FAVORITES, "Favorites"),
 		TRN(TITLE_ZONES, "Zones"),
 		TRN(TITLE_CHANNELS, "Channels"), TRN(TITLE_TOOLS, "Tools"), TRN(TITLE_SETTINGS, "Settings") };
 	uint8_t e = hub_entry(i);
@@ -124,7 +124,8 @@ static void hub_item(uint16_t i, ui_item_t *it)
 
 static void hub_select(uint16_t i, bool hold)
 {
-	static const uint8_t scr[] = { SCR_RECENT, SCR_CONTACTS, SCR_MESSAGES, SCR_RECENT,
+	// Capsule: 3 is the Logbook (every mode), in place of Recent (DMR)
+	static const uint8_t scr[] = { SCR_RECENT, SCR_CONTACTS, SCR_MESSAGES, SCR_LOGBOOK,
 #if CONFIG_ZONE_EDIT
 				       SCR_FAVORITES,
 #else
@@ -1200,6 +1201,161 @@ static const ui_scr_def_t recent_screen = {
 	.empty = TRN(EMPTY_NO_CALLS_HEARD, "No calls heard yet"),
 	.count = recent_count, .item = recent_item, .select = recent_select, .context = recent_context,
 	.target = recent_target,
+};
+
+// ======================= Capsule Logbook (hub 3) =======================
+// Every digital call heard since power-on, all modes, newest first (ui_app.c keeps them). OK: the entry's details;
+// on a DMR entry PTT calls back and # opens the actions, as in Recent
+static ui_recent_t log_recent;	// a DMR entry as a Recent one, for ui_recent_target
+
+static const ui_recent_t *log_as_recent(uint16_t i)
+{
+	const ui_logbook_t *e = ui_logbook_get((uint8_t)i);
+	if (e == NULL || e->mode != RADIO_MODE_DMR || e->src == 0)
+		return NULL;
+	memset(&log_recent, 0, sizeof log_recent);
+	log_recent.src = e->src;
+	log_recent.dst = e->dst;
+	log_recent.group = e->group;
+	log_recent.to_us = e->to_us;
+	log_recent.ms = e->ms;
+	if (strlen(e->who) <= CODEPLUG_NAME_LEN)
+		str_copy(log_recent.name, sizeof log_recent.name, e->who);
+	return &log_recent;
+}
+
+static uint16_t log_count(void) { return ui_logbook_count(); }
+
+// "14:32Z" from hhmmss
+static void sb_utc_hm(sbuf_t *b, uint32_t hms)
+{
+	sb_u32(b, hms / 10000u, 2);
+	sb_chr(b, ':');
+	sb_u32(b, hms / 100u % 100u, 2);
+	sb_chr(b, 'Z');
+}
+
+static void log_item(uint16_t i, ui_item_t *it)
+{
+	const ui_logbook_t *e = ui_logbook_get((uint8_t)i);
+	if (e == NULL)
+		return;
+	str_copy(it->label, sizeof it->label, e->who);
+	sbuf_t b;
+	sb_init(&b, it->value, sizeof it->value);
+	sb_str(&b, ui_mode_name(e->mode));
+	sb_chr(&b, ' ');
+	sb_age(&b, ui_st.now_ms - e->ms);
+	if (e->to_us)
+		it->flags |= UI_ITEM_WARN;
+}
+
+static void log_select(uint16_t i, bool hold)
+{
+	(void)hold;
+	ui_push(SCR_LOGBOOK_ENTRY, i);
+}
+
+static bool log_target(uint16_t i, ui_target_t *t)
+{
+	const ui_recent_t *r = log_as_recent(i);
+	if (r == NULL)
+		return false;
+	ui_recent_target(r, t);
+	if (!t->group && t->heard_tg) {
+		t->id = t->heard_tg;	// PTT on a station heard on a talkgroup: that talkgroup
+		t->group = true;
+		t->name[0] = 0;
+	}
+	return true;
+}
+
+static void log_context(uint16_t i)
+{
+	const ui_recent_t *r = log_as_recent(i);
+	ui_target_t t;
+	if (r != NULL) {
+		ui_recent_target(r, &t);
+		ui_open_actions(&t);
+	}
+}
+
+static const ui_scr_def_t logbook_screen = {
+	.name = "logbook", .flags = SF_LIST | SF_FIELD, .prefix = TRN(TITLE_LOGBOOK, "Logbook"),
+	.hint = TRN(LOG_HINT, TEXT_ALT_OPEN "OK details  PTT talk  # more" TEXT_ALT_NEXT "OK details  Back"
+		TEXT_ALT_CLOSE),
+	.empty = TRN(EMPTY_NO_CALLS_HEARD, "No calls heard yet"),
+	.count = log_count, .item = log_item, .select = log_select, .context = log_context, .target = log_target,
+};
+
+// One entry: who, mode, the talkgroup or who it was for, channel, when, how long, how strong
+enum { LE_WHO, LE_MODE, LE_TO, LE_CHANNEL, LE_WHEN, LE_LENGTH, LE_SIGNAL, LE_COUNT };
+
+static const ui_logbook_t *log_entry(void) { return ui_logbook_get((uint8_t)ui_frame()->arg); }
+
+static uint16_t log_entry_count(void) { return log_entry() != NULL ? LE_COUNT : 0; }
+
+static void log_entry_item(uint16_t i, ui_item_t *it)
+{
+	static const tr_id_t labels[] = { TRN(LOG_ROW_WHO, "Caller"), TRN(LOG_ROW_MODE, "Mode"),
+		TRN(LOG_ROW_TO, "To"), TRN(LOG_ROW_CHANNEL, "Channel"), TRN(LOG_ROW_WHEN, "Heard"),
+		TRN(LOG_ROW_LENGTH, "Length"), TRN(LOG_ROW_SIGNAL, "Signal") };
+	const ui_logbook_t *e = log_entry();
+	if (e == NULL || i >= LE_COUNT)
+		return;
+	str_copy(it->label, sizeof it->label, tr(labels[i]));
+	sbuf_t b;
+	sb_init(&b, it->value, sizeof it->value);
+	switch (i) {
+	case LE_WHO:
+		sb_str(&b, e->who);
+		break;
+	case LE_MODE:
+		sb_str(&b, ui_mode_name(e->mode));
+		break;
+	case LE_TO:
+		if (e->mode != RADIO_MODE_DMR || e->src == 0)
+			sb_chr(&b, '-');
+		else if (e->group) {
+			sb_str(&b, "TG ");
+			sb_u32(&b, e->dst, 1);
+		}
+		else
+			sb_str(&b, e->to_us ? TR(CALL_VALUE_TO_YOU, "To you") : TR(VALUE_PRIVATE, "Private"));
+		break;
+	case LE_CHANNEL:
+		sb_str(&b, e->ch);
+		break;
+	case LE_WHEN:
+		if (e->utc_hms != 0xFFFFFFFFu) {
+			sb_utc_hm(&b, e->utc_hms);
+			sb_chr(&b, ' ');
+		}
+		sb_age(&b, ui_st.now_ms - e->ms);
+		break;
+	case LE_LENGTH:
+		sb_u32(&b, e->secs, 1);
+		sb_str(&b, " s");
+		break;
+	case LE_SIGNAL:
+		if (e->dbm < 0)
+			ui_sb_signal(&b, e->dbm);
+		else
+			sb_chr(&b, '-');
+		break;
+	}
+}
+
+static bool log_entry_target(uint16_t i, ui_target_t *t)
+{
+	(void)i;
+	return log_target(ui_frame()->arg, t);
+}
+
+static const ui_scr_def_t logbook_entry_screen = {
+	.name = "logbook-entry", .flags = SF_LIST | SF_FIELD, .prefix = TRN(TITLE_LOGBOOK, "Logbook"),
+	.hint = TRN(HINT_BACK, "Back"),
+	.count = log_entry_count, .item = log_entry_item, .target = log_entry_target,
 };
 
 // ======================= Channels: VFO, the zones; a zone's channels =======================
@@ -8519,6 +8675,7 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 #if CONFIG_ZONE_EDIT
 	[SCR_FAVORITES] = &favorites_screen,
 #endif
+	[SCR_LOGBOOK] = &logbook_screen, [SCR_LOGBOOK_ENTRY] = &logbook_entry_screen,
 	[SCR_TOOLS] = &tools_screen, [SCR_SETTINGS] = &settings_screen, [SCR_GROUP] = &group_screen,
 	[SCR_PICKER] = &picker_screen, [SCR_INFO] = &info_screen, [SCR_CONFIRM] = &confirm_screen,
 #if CONFIG_DMR_TRUNK

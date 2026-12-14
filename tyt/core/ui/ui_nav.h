@@ -49,6 +49,8 @@ typedef enum {
 #if CONFIG_BACKLIGHT_TEST
 	SCR_BL_TEST,			// Settings > Advanced > Backlight tests
 #endif
+	SCR_LOGBOOK,			// Capsule Logbook (hub 3): every digital call heard, all modes
+	SCR_LOGBOOK_ENTRY,		// one Logbook entry's details (arg: its index)
 #if CONFIG_ZONE_EDIT
 	SCR_FAVORITES,			// Capsule Favorites (hub 4): the channels of the zone named Favorites
 #endif
@@ -219,6 +221,24 @@ bool ui_t9_match(const char *text, const char *keys);
 void ui_find_run(void);
 void ui_find_set(const char *q);
 const char *ui_find_query(void);
+
+// Capsule Logbook (ui_app.c, hub 3): every digital call heard, all modes, newest first; in RAM, so it starts empty at
+// power-on. dbm: the call's average signal; utc_hms: the GPS time it ended (0xFFFFFFFF: no fix)
+#define UI_LOGBOOK_MAX	50
+typedef struct {
+	char who[24];			// the caller as Home shows it (name, callsign or ID)
+	char ch[CODEPLUG_NAME_LEN + 1];	// the channel it was heard on
+	uint32_t src, dst;		// DMR: the IDs (PTT and # on the entry), else 0
+	uint32_t ms, utc_hms;
+	uint16_t secs;
+	int16_t dbm;
+	uint8_t mode;			// RADIO_MODE_*
+	bool group, to_us;
+} ui_logbook_t;
+uint8_t ui_logbook_count(void);
+const ui_logbook_t *ui_logbook_get(uint8_t i);
+// "S7 -79 dBm" (IARU Region 1 VHF/UHF: S9 is -93 dBm, 6 dB a unit, S9 at most)
+void ui_sb_signal(sbuf_t *b, int32_t dbm);
 
 // Recent (ui_app.c): newest first
 #define UI_RECENT_MAX	12
