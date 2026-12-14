@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The TYT MD-380 (UHF) and MD-UV380 (5 W) Bubble images, built from the RadioFoundry tree in tyt/ and published as
+# their own release, tagged tyt-v<version>. It runs only when tyt/ changes (or by hand), so a DM-32UV change makes no
+# new TYT release and a TYT build that fails holds up nothing else. The release is not marked latest: that stays the
+# DM-32UV one (firmware.yml). The web flasher (w5adh/w5adh-flasher) finds the newest of each kind.
+name: TYT firmware
+
+on:
+  push:
+    branches: [main]
+    paths: ['tyt/**', '.github/workflows/tyt.yml']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version name (default: YYYY.MM.DD-<short commit>); the release is tyt-v<version>"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tyt-firmware-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Arm GNU Toolchain RadioFoundry pins (tyt/platform/stm32f4/platform.toml), kept between runs
+      - name: Restore Arm toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/opt
+          key: arm-toolchain-${{ runner.os }}-${{ hashFiles('tyt/platform/stm32f4/platform.toml') }}
+
+      - name: Build
+        working-directory: tyt
+        run: |
+          set -eu
+          sh tools/install-arm-toolchain.sh
+          for b in md380 mduv380; do make BOARD=$b -j4; done
+
+      - name: Package
+        id: package
+        working-directory: tyt
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          set -eu
+          VERSION="${INPUT_VERSION:-$(date -u +%Y.%m.%d)-${GITHUB_SHA::8}}"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          for b in md380 mduv380; do
+            python3 tools/release.py --board $b --version "$VERSION" --git "$GITHUB_SHA" --out "$GITHUB_WORKSPACE/dist"
+          done
+          ls -l "$GITHUB_WORKSPACE/dist"
+          (cd "$GITHUB_WORKSPACE/dist" && sha256sum -c SHA256SUMS)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Keep as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: w5adh-bubble-tyt-${{ steps.package.outputs.version }}
+          path: dist/*
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          set -eu
+          TAG="tyt-v$VERSION"
+          printf 'W5ADH Bubble images (codec-free) for the TYT MD-380 (UHF) and MD-UV380 (5 W), built from %s.\n' "${GITHUB_SHA::8}" > notes.md
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+              --title "W5ADH Bubble TYT $VERSION" --notes-file notes.md
+          fi

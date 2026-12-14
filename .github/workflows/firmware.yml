@@ -7,6 +7,8 @@ name: Firmware
 on:
   push:
     branches: [main]
+    # the MD-380 and MD-UV380 source has its own build (tyt.yml)
+    paths-ignore: ['tyt/**', '.github/workflows/tyt.yml']
   workflow_dispatch:
     inputs:
       version:
