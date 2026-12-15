@@ -489,7 +489,9 @@ typedef enum {
 enum {
 	UI_STYLE_STANDARD, UI_STYLE_BUBBLE, UI_STYLE_CUSTOM, UI_STYLE_OLIVE, UI_STYLE_NAVY, UI_STYLE_DARK,
 	UI_STYLE_PURPLE, UI_STYLE_BLUE, UI_STYLE_GRAY, UI_STYLE_GREEN, UI_STYLE_LIGHT_BLUE, UI_STYLE_RWB,
-	UI_STYLE_OKLAHOMA, UI_STYLE_MATRIX, UI_STYLE_REDLINE, UI_STYLE_COUNT
+	UI_STYLE_OKLAHOMA, UI_STYLE_MATRIX, UI_STYLE_REDLINE,
+	UI_STYLE_MONO,		// Capsule: black with white outlines and text; the picked row white with black text
+	UI_STYLE_COUNT
 };
 
 // UI_SET_ACCENT values: the theme's own highlight (blue), or one of seven. Color displays only

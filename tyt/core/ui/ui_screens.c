@@ -132,6 +132,8 @@ static const bub_pal_t bub_pal[UI_STYLE_COUNT] = {
 	[UI_STYLE_OKLAHOMA]	= { BLK, RGB565(253, 249, 216), RGB565(132, 22, 23), RGB565(253, 249, 216), 0, RGB565(253, 249, 216), RGB565(132, 22, 23), 0 },
 	[UI_STYLE_MATRIX]	= { BLK, RGB565(0, 232, 72), BLK, RGB565(0, 232, 72), RGB565(0, 232, 72), RGB565(0, 232, 72), BLK, 0 },
 	[UI_STYLE_REDLINE]	= { BLK, RGB565(240, 40, 40), BLK, RGB565(240, 40, 40), RGB565(240, 40, 40), RGB565(240, 40, 40), BLK, 0 },
+	// the picked row's black outline: a hair off black, since 0 means none
+	[UI_STYLE_MONO]		= { BLK, WHT, BLK, WHT, WHT, WHT, BLK, RGB565(8, 8, 8) },
 };
 
 #define BUB	(&bub_pal[ui_style < UI_STYLE_COUNT ? ui_style : UI_STYLE_BUBBLE])
