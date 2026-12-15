@@ -183,7 +183,7 @@ index eb6bc7d..aaf03f9 100644
  #if CONFIG_STUB_ENTRY
  #if !CONFIG_DEBUGLINK
 diff --git a/core/ui/custom_ui.inc b/core/ui/custom_ui.inc
-index edd7495..ee4f633 100644
+index edd7495..8d339d9 100644
 --- a/core/ui/custom_ui.inc
 +++ b/core/ui/custom_ui.inc
 @@ -14,7 +14,7 @@
@@ -381,7 +381,7 @@ index edd7495..ee4f633 100644
 +	const char *status, const char *foot)
 +{
 +	const ui_layout_t *L = &ui_layout;
-+	int w = gfx_width(), h = gfx_height(), cx = w / 2;
++	int w = gfx_width(), cx = w / 2;
 +	gfx_clear(CU_BG);
 +	cu_bubble(CU_STRIP_X_PAD, CU_STRIP_Y, w - 2 * CU_STRIP_X_PAD, CU_STRIP_H, 10, CU_BOX);
 +	char up[40];

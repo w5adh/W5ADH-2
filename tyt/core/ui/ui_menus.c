@@ -1467,7 +1467,6 @@ static bool rpin_key(const input_event_t *ev)
 
 static const ui_scr_def_t restrict_pin_screen = {
 	.name = "restricted-pin", .flags = SF_NO_STRIP, .draw = rpin_draw, .key = rpin_key, .enter = rpin_enter,
-	.leave = rpin_enter,
 };
 
 // i: the entry's index in the Logbook
