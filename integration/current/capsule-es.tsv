@@ -98,3 +98,5 @@ DENY_FIX_CALLSIGN_RADIO_NAME	{Ajustes > Mi radio > Nombre de radio|Fija Nombre d
 QUICK_LABEL_CODE	Código
 QUICK_LABEL_DEST	{Destino|Dest}
 QUICK_NXDN_RATE	Velocidad NXDN
+STUB_TITLE_PROGRAMMING	Programando
+STUB_HINT_KEEP_CABLE	Mantén el cable conectado
