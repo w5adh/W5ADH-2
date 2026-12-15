@@ -7263,8 +7263,8 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_STYLE_STANDARD, "Standard"),
 	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"),
 	TRX(SET_VALUE_STYLE_REDLINE, "Redline"),
 	TRX(SET_VALUE_STYLE_MONO, "Mono"),
-	TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"),
-	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
+	TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Night"),
+	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Day") };
 // Capsule Auto Night Style: Off, or the Bubble style to use from sunset to sunrise (UI_STYLE_* + 1)
 static const int16_t v_night[] = { 0, UI_STYLE_CUSTOM + 1, UI_STYLE_BUBBLE + 1, UI_STYLE_OLIVE + 1, UI_STYLE_NAVY + 1,
 	UI_STYLE_DARK + 1, UI_STYLE_PURPLE + 1, UI_STYLE_BLUE + 1, UI_STYLE_GRAY + 1, UI_STYLE_GREEN + 1,
@@ -7276,7 +7276,7 @@ static const tr_id_t n_night[] = { TRN(VALUE_OFF, "Off"), TRX(SET_VALUE_STYLE_CU
 	TRX(SET_VALUE_STYLE_GRAY, "Gray"), TRX(SET_VALUE_STYLE_GREEN, "Green"), TRX(SET_VALUE_STYLE_LIGHT_BLUE, "Light Blue"),
 	TRX(SET_VALUE_STYLE_RWB, TEXT_ALT_OPEN "Red White Blue" TEXT_ALT_NEXT "RWB" TEXT_ALT_CLOSE), TRX(SET_VALUE_STYLE_OKLAHOMA, "Oklahoma"),
 	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_REDLINE, "Redline"), TRX(SET_VALUE_STYLE_MONO, "Mono"),
-	TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"), TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
+	TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Night"), TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Day") };
 // Capsule zone styles: Same (the Visual style), or this zone's own (UI_STYLE_* + 1, the values of v_night)
 static const tr_id_t n_zone_style[] = { TRN(SET_VALUE_ZONE_STYLE_SAME, "Same"), TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"),
 	TRX(SET_VALUE_STYLE_BUBBLE, "Tan"), TRX(SET_VALUE_STYLE_OLIVE, "Olive"), TRX(SET_VALUE_STYLE_NAVY, "Navy"),
@@ -7284,7 +7284,7 @@ static const tr_id_t n_zone_style[] = { TRN(SET_VALUE_ZONE_STYLE_SAME, "Same"), 
 	TRX(SET_VALUE_STYLE_GRAY, "Gray"), TRX(SET_VALUE_STYLE_GREEN, "Green"), TRX(SET_VALUE_STYLE_LIGHT_BLUE, "Light Blue"),
 	TRX(SET_VALUE_STYLE_RWB, TEXT_ALT_OPEN "Red White Blue" TEXT_ALT_NEXT "RWB" TEXT_ALT_CLOSE), TRX(SET_VALUE_STYLE_OKLAHOMA, "Oklahoma"),
 	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_REDLINE, "Redline"), TRX(SET_VALUE_STYLE_MONO, "Mono"),
-	TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"), TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
+	TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Night"), TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Day") };
 #endif
 static const int16_t v_accent[] = { UI_ACCENT_DEFAULT, UI_ACCENT_RED, UI_ACCENT_ORANGE, UI_ACCENT_YELLOW, UI_ACCENT_TEAL,
 				     UI_ACCENT_BLUE, UI_ACCENT_PURPLE, UI_ACCENT_PINK };

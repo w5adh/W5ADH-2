@@ -490,8 +490,8 @@ enum {
 	UI_STYLE_PURPLE, UI_STYLE_BLUE, UI_STYLE_GRAY, UI_STYLE_GREEN, UI_STYLE_LIGHT_BLUE, UI_STYLE_RWB,
 	UI_STYLE_OKLAHOMA, UI_STYLE_MATRIX, UI_STYLE_REDLINE,
 	UI_STYLE_MONO,		// Capsule: black with white outlines and text; the picked row white with black text
-	UI_STYLE_DRIVE_DARK,	// Capsule Drive Dark: in-car dashboard colours, dark gray on black, blue selection
-	UI_STYLE_DRIVE_LIGHT,	// Capsule Drive Light: the same on a light screen, white bubbles
+	UI_STYLE_DRIVE_DARK,	// Capsule Drive Night: in-car dashboard colours on black (shown as "Drive Night")
+	UI_STYLE_DRIVE_LIGHT,	// Capsule Drive Day: the same on a pale screen, white bubbles (shown as "Drive Day")
 	UI_STYLE_COUNT
 };
 

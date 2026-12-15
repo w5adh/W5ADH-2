@@ -125,3 +125,11 @@ RESTRICTED_TOAST_CPS	Modo restringido off: PC conectado
 SET_LABEL_TX_RING	Anillo de tiempo TX
 RESTRICTED_HINT	{Restringido: OK Favoritos|Restringido}
 BUDDY_CARD_HEAD	AMIGO EN EL AIRE
+SCOPE_TITLE	Analizador de banda
+SCOPE_SPAN	ANCHO 
+SCOPE_TUNE	IR
+SCOPE_HINT	OK sintonizar pico  Arr/Ab mover  1-4 zoom
+SCOPE_BUSY	Receptor ocupado: reintenta
+SCOPE_WAIT	Esperando al receptor
+SCOPE_NO_PEAK	Aún no se oye nada
+SCOPE_BACK	ATRÁS
