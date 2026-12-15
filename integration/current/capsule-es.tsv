@@ -141,3 +141,7 @@ MSG_TO_HINT	0-9 ID  # grupo  OK escribir
 MSG_TO_TG	Para grupo
 MSG_TO_HOW_TG	# para el ID de una persona
 MSG_TO_BAD_TG	Escribe un grupo hasta 16776415
+SCOPE_WAIT_HOTSPOT	Apaga primero el hotspot
+SCOPE_WAIT_TX	Esperando a que termine la transmisión
+SCOPE_WAIT_CALL	Esperando a que termine la llamada
+SCOPE_WAIT_SCAN	Deteniendo el escaneo
