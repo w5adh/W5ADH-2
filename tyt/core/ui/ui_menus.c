@@ -922,8 +922,13 @@ static void msgs_context(uint16_t i)
 
 // New DMR message: the DMR ID typed on the keypad (a saved contact's name shows under it), OK writes the message
 static char msg_to[9];
+static bool msg_to_group;	// # switches between a person's DMR ID and a talkgroup (everyone listening on it)
 
-static void msg_to_enter(void) { msg_to[0] = 0; }
+static void msg_to_enter(void)
+{
+	msg_to[0] = 0;
+	msg_to_group = false;
+}
 
 static uint32_t msg_to_id(void)
 {
@@ -938,7 +943,7 @@ static uint16_t msg_to_count(void) { return 2; }
 static void msg_to_item(uint16_t i, ui_item_t *it)
 {
 	if (i == 0) {
-		str_copy(it->label, sizeof it->label, TR(MSG_TO_ID, "To DMR ID"));
+		str_copy(it->label, sizeof it->label, msg_to_group ? TR(MSG_TO_TG, "To talkgroup") : TR(MSG_TO_ID, "To DMR ID"));
 		sbuf_t b;
 		sb_init(&b, it->value, sizeof it->value);
 		sb_str(&b, msg_to);
@@ -947,10 +952,11 @@ static void msg_to_item(uint16_t i, ui_item_t *it)
 	}
 	uint32_t id = msg_to_id();
 	char name[CODEPLUG_NAME_LEN + 1];
-	if (id != 0 && ui_contact_name(id, false, name))
+	if (id != 0 && ui_contact_name(id, msg_to_group, name))
 		str_copy(it->label, sizeof it->label, name);
 	else
-		str_copy(it->label, sizeof it->label, TR(MSG_TO_HOW, "Type the ID, then OK"));
+		str_copy(it->label, sizeof it->label, msg_to_group ? TR(MSG_TO_HOW_TG, "# for a person's ID") :
+			TR(MSG_TO_HOW, "# for a talkgroup"));
 	it->flags |= UI_ITEM_DIM;
 }
 
@@ -970,16 +976,21 @@ static bool msg_to_key(const input_event_t *ev)
 		msg_to[len - 1] = 0;
 		return true;
 	}
+	if (ev->action == ACT_CONTEXT) {
+		msg_to_group = !msg_to_group;
+		return true;
+	}
 	if (ev->action == ACT_SELECT) {
 		uint32_t id = msg_to_id();
 		if (id == 0 || id > 16776415u) {
-			ui_toast(TR(MSG_TO_BAD, "Enter a DMR ID up to 16776415"));
+			ui_toast(msg_to_group ? TR(MSG_TO_BAD_TG, "Enter a talkgroup up to 16776415") :
+				TR(MSG_TO_BAD, "Enter a DMR ID up to 16776415"));
 			return true;
 		}
 		memset(&ui_target, 0, sizeof ui_target);
 		ui_target.id = id;
-		ui_target.group = false;
-		ui_target.saved = ui_contact_name(id, false, ui_target.name);
+		ui_target.group = msg_to_group;
+		ui_target.saved = ui_contact_name(id, msg_to_group, ui_target.name);
 		ui_pop();
 		ui_push(SCR_COMPOSE, 0);
 		return true;
@@ -989,7 +1000,7 @@ static bool msg_to_key(const input_event_t *ev)
 
 static const ui_scr_def_t msg_to_screen = {
 	.name = "message-to", .flags = SF_LIST | SF_FIELD, .prefix = TRN(MSG_ROW_NEW_DMR, "New DMR message"),
-	.hint = TRN(MSG_TO_HINT, "0-9 ID  OK write  Back"),
+	.hint = TRN(MSG_TO_HINT, "0-9 ID  # talkgroup  OK write"),
 	.count = msg_to_count, .item = msg_to_item, .key = msg_to_key, .enter = msg_to_enter,
 };
 
