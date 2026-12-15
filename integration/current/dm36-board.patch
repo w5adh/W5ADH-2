@@ -1,0 +1,3094 @@
+diff --git a/boards/dm32/audio_route.h b/boards/dm32/audio_route.h
+new file mode 100644
+index 0000000..749689b
+--- /dev/null
++++ b/boards/dm32/audio_route.h
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// The speaker source (PTB15), the PTB14 path pin and the FD6818's AF output for each radio state (radio_dm32.c
++// speaker_source; during a transmission the TX path owns PTB14 and 0x47). Table-free, so the host test
++// (boards/dm32/tests/audioRouteTest.c) checks both boards' levels. The two board options:
++// - by_mode: PTB14 follows the mode (FM low, DMR high), set at channel entry;
++//   otherwise it is PTB15's complement
++// - af_gated: in FM the FD6818's AF output is muted (0x47 bits 11:8 cleared) unless the speaker plays FM receive audio
++//   or APRS listens: muted before a tone, opened with the squelch; otherwise it stays on
++#ifndef DM32_AUDIO_ROUTE_H
++#define DM32_AUDIO_ROUTE_H
++
++#include <stdbool.h>
++
++typedef struct {
++	bool fm;		// FM mode (else DMR)
++	bool transmitting;
++	bool pcm;		// a tone or DMR voice plays through the codec
++	bool rx_audio;		// the squelch is open
++	bool aprs_listen;	// APRS takes the FD6818's audio through the HR_C7000
++} dm32_audio_state_t;
++
++typedef struct {
++	bool fd6818_spk;	// the speaker plays the FD6818's audio (PTB15 at SPK_SOURCE_FD6818), else the codec
++	bool fm_play;		// FM receive plays through the HR_C7000's FM playback (APRS listening, squelch open)
++	bool path_pin;		// PTB14's level
++	bool af_on;		// the FD6818's AF output on (only written in FM)
++} dm32_audio_route_t;
++
++static inline dm32_audio_route_t dm32_audio_route(dm32_audio_state_t s, bool by_mode, bool af_gated)
++{
++	// The FD6818's output is squelched noise while the squelch is closed: the speaker listens to it only while it is open
++	bool fm_open = s.fm && !s.transmitting && !s.pcm && s.rx_audio;
++	bool analog = fm_open && !s.aprs_listen;
++	return (dm32_audio_route_t){
++		.fd6818_spk = analog,
++		.fm_play = fm_open && s.aprs_listen,
++		.path_pin = by_mode ? !s.fm : !analog,
++		.af_on = !af_gated || !s.fm || (!s.pcm && (s.rx_audio || s.aprs_listen)),
++	};
++}
++
++#endif
+diff --git a/boards/dm32/board.c b/boards/dm32/board.c
+index 19704b8..c298289 100644
+--- a/boards/dm32/board.c
++++ b/boards/dm32/board.c
+@@ -8,8 +8,11 @@
+ #include "dmr/ambe/ambeVoice.h"
+ #endif
+ #include "dm32.h"
+-#include "pins.h"
++#include <pins.h>	// the board's own first (boards/dm36 with -I, BOARD_EXTERNAL_DESCRIPTOR)
+ #include "platform.h"
++#ifdef BOARD_IO_HEADER
++#include BOARD_IO_HEADER
++#endif
+ #include "hrc_afsk.h"
+ #include "hrc_bcast.h"
+ #if CONFIG_BCAST_FM
+@@ -21,6 +24,7 @@
+ #include "hostlink/hostlink_ppp.h"
+ #endif
+ 
++#ifndef BOARD_EXTERNAL_DESCRIPTOR
+ #if CONFIG_RX_EXT
+ static bool rx_ext_on;
+ #endif
+@@ -59,113 +63,29 @@ static const band_t bands[] = {
+ // Labels are nominal: the radio is rated 5 W VHF / 4 W UHF at high power; check against a meter at the bring-up
+ static const char *const power_names[] = { "L-", "L", "M", "M+", "H" };
+ 
+-// docs/ux/information-architecture.md 7.1 (the DM-32 has no top key; SK1 / SK2 are the side keys below the PTT)
+-static const keymap_entry_t keymap[] = {
+-	{ KEY_GREEN, ACT_SELECT, ACT_SELECT, false, false, 'A' },
+-	{ KEY_RED, ACT_BACK, ACT_BACK, false, false, 'D' },
+-	{ KEY_UP, ACT_NAV_UP, ACT_NAV_UP, false, true, 'B' },
+-	{ KEY_DOWN, ACT_NAV_DOWN, ACT_NAV_DOWN, false, true, 'C' },
+-	{ KEY_LEFT, ACT_NAV_LEFT, ACT_USER_1, false, true, 0 },
+-	{ KEY_RIGHT, ACT_NAV_RIGHT, ACT_USER_4, false, true, 0 },
+-	{ KEY_STAR, ACT_QUICK, ACT_QUICK, false, false, '*' },
+-	{ KEY_HASH, ACT_CONTEXT, ACT_CONTEXT, false, false, '#' },
+-	{ KEY_0, ACT_DIGIT_0, ACT_DIGIT_0, false, false, 0 },
+-	{ KEY_1, ACT_DIGIT_1, ACT_DIGIT_1, false, false, 0 },
+-	{ KEY_2, ACT_DIGIT_2, ACT_DIGIT_2, false, false, 0 },
+-	{ KEY_3, ACT_DIGIT_3, ACT_DIGIT_3, false, false, 0 },
+-	{ KEY_4, ACT_DIGIT_4, ACT_DIGIT_4, false, false, 0 },
+-	{ KEY_5, ACT_DIGIT_5, ACT_DIGIT_5, false, false, 0 },
+-	{ KEY_6, ACT_DIGIT_6, ACT_DIGIT_6, false, false, 0 },
+-	{ KEY_7, ACT_DIGIT_7, ACT_DIGIT_7, false, false, 0 },
+-	{ KEY_8, ACT_DIGIT_8, ACT_DIGIT_8, false, false, 0 },
+-	{ KEY_9, ACT_DIGIT_9, ACT_DIGIT_9, false, false, 0 },
+-	// Capsule's side keys: SK1 scans, held it goes to broadcast FM and held again back; SK2 turns dual watch on and off
+-	{ KEY_SK1, ACT_SCAN, ACT_BCAST_TOGGLE, false, false, 0 },
+-	{ KEY_SK2, ACT_DUAL_WATCH, ACT_USER_2, false, false, 0 },
+-	{ KEY_PTT, ACT_PTT, ACT_PTT, true, false, 0 },
+-};
++#include "board_keys.h"
+ 
+-// Reassignable in Settings > Keys and the codeplug (core/input/keyassign.h): the side keys top to bottom
+-static const uint8_t side_keys[] = { KEY_SK1, KEY_SK2 };
+-static const char *const side_key_names[] = { "SK1", "SK2" };
+-// The arrows left and right of the 4-way key are printed P1 and P2: programmable on Home, arrows in the menus
+-static const uint8_t home_keys[] = { KEY_LEFT, KEY_RIGHT };
+-static const char *const home_key_names[] = { "P1", "P2" };
++#endif
+ 
++#ifndef BOARD_EXTERNAL_DESCRIPTOR
+ #if CONFIG_DMR_REPLAY
+ static uint8_t dmr_replay[AMBE_REPLAY_BYTES] __attribute__((section(".dmr_replay"), aligned(4)));
+ #endif
+ 
+ const board_t board = {
+ 	.name = "DM-32UV",
+-	// CAP_DTMF_SIDE_ON_AIR: a digit takes the microphone off the analog FM path, and then what the codec plays goes on
+-	// air too (radio_dm32.c, tx_tone_side; hardware-dm32.md 9)
+-	.caps = CAP_KEYPAD | CAP_ENCODER | (CONFIG_GPS ? CAP_GPS : 0) | (CONFIG_DMR ? CAP_DMR | CAP_BEEP_NOT_ON_AIR : 0) |
+-		(CONFIG_AM_RX ? CAP_AM_RX : 0) | (CONFIG_BCAST_FM ? CAP_BCAST_FM : 0) | CAP_DTMF_SIDE_ON_AIR,
+-	.bands = bands,
+-	.band_count = sizeof(bands) / sizeof(bands[0]),
+ 	.manual_fm_tx_band = &bands[BENCH_TX_BAND],
+ #if CONFIG_FM
+ 	.nfm_rx_band = &bands[LOW_NFM_BAND],
+ #endif
+-#if CONFIG_RX_EXT
+-	.rx_ext_count = 3,
+-	.rx_ext_on = &rx_ext_on,
+-#endif
+-	.power_count = sizeof(power_names) / sizeof(power_names[0]),
+-	.power_names = power_names,
+-	.power_default = 1,	// low
+-	.display = &dm32_display,
+-	.input = &dm32_input,
+-	.keymap = keymap,
+-	.keymap_len = sizeof(keymap) / sizeof(keymap[0]),
+-	.side_keys = side_keys,
+-	.side_key_names = side_key_names,
+-	.side_key_count = sizeof(side_keys),
+-	.home_keys = home_keys,
+-	.home_key_names = home_key_names,
+-	.home_key_count = sizeof(home_keys),
+-	.radio = &dm32_radio,
+-	.power = &dm32_power,
+-	.flash = &hrc_flash_spi0,
+-#if CONFIG_DIAG || (CONFIG_DEBUGLINK && CONFIG_DMR)
+-	.diag_line = dm32_diag_line,
+-#endif
+-#if CONFIG_DIAG
+-	.diag_reset = dm32_diag_reset,
+-#endif
+-#if CONFIG_DMR
+-	.dmr = &hrc_dmr,
+-	.audio = &hrc_audio_pcm,
+-	.vocoder = &hrc_vocoder,
+-#if CONFIG_DMR_REPLAY
+-	.dmr_replay = dmr_replay,
+-#endif
+-#if CONFIG_AIR
+-	.air = &hrc_air,		// the physical layer and the receive copy (modem-hrc7000.md 10)
+-	.baseband = &hrc_baseband,
+-#endif
+-#endif
+-#if CONFIG_APRS_AFSK || CONFIG_CW
+-	.afsk = &hrc_afsk,
+-#endif
+-#if CONFIG_HOSTLINK
+-	.host_port = &hrc_host_uart_stream,
+-#endif
+-#if CONFIG_NET_PPP
+-	.netif = &hostlink_ppp_netif,	// IPv4 over PPP on the programming cable's UART (docs/spec/ppp.md)
+-#endif
+-#if CONFIG_GPS
+-	.gps = &hrc_gps,	// CAP_GPS: the module is fitted, but say so only once it has been heard
+-#endif
+-	.system = &hrc_system,
+-	.chip_reg = dm32_chip_reg,
+ #if CONFIG_BCAST_FM
+-	.bcast = &rda5807m_hal,
+ 	.bcast_rx_band = &bands[BCAST_BAND],
+ #endif
++#include "board_fields.h"
+ };
+ 
++#endif
++
+ static SemaphoreHandle_t lcdbus;
+ 
+ void dm32_lcdbus_lock(void)
+@@ -204,13 +124,18 @@ static void io_init(void)
+ 	hrc_pin_out(PIN_UHF_LNA, false);
+ 	hrc_pin_out(PIN_VHF_LNA, false);
+ 	hrc_pin_out(PIN_MIC_PATH, true);
+-	hrc_pin_out(PIN_SPK_SOURCE, false);	// the codec until FM receive opens the squelch
++	hrc_pin_out(PIN_SPK_SOURCE, !SPK_SOURCE_FD6818);	// the codec until FM receive opens the squelch
+ 	hrc_pin_out(PIN_AMP_EN, false);
+ 	hrc_pin_out(PIN_LED_RED, false);
+ 	hrc_pin_out(PIN_LED_GREEN, false);
+ 	hrc_pin_out(PIN_KEY_BACKLIGHT, false);
+ 	hrc_pin_out(PIN_LCD_BACKLIGHT, false);
++#ifdef PIN_GPS_POWER
+ 	hrc_pin_out(PIN_GPS_POWER, !GPS_POWER_ON_LEVEL);	// GPS off until something wants it
++#endif
++#ifdef PIN_BT_ENABLE
++	hrc_pin_out(PIN_BT_ENABLE, false);
++#endif
+ 	hrc_pin_out(PIN_LCD_RESET, true);
+ 	hrc_pin_out(PIN_LCD_RD, true);
+ 	for (uint8_t r = 0; r < KEY_ROWS; r++) {
+@@ -229,6 +154,9 @@ static void io_init(void)
+ 	hrc_pin_in(PIN_FD_GPIO0);
+ 	hrc_pin_in(PIN_FD_GPIO1);
+ 	hrc_pin_in(PIN_FD_DATA);
++#ifdef BOARD_IO_HEADER
++	board_io_init();
++#endif
+ }
+ 
+ // Transmitter off from any context (board.h, docs/spec/crash-log.md 8; hardware-dm32.md 5): both PA selects and the PA
+@@ -252,7 +180,8 @@ void board_early_init(void)
+ // and the sector journal after it, optional satellite snapshots at 0x71B000..0x71DFFF, the stub write-test sectors at
+ // 0x71E000..0x71FFFF, the 1 MB open-firmware "flash" image at 0x720000 with room above it for the DMR ID database, the
+ // native codeplug in the last 1 MB. The factory calibration is read only, so the open-firmware CPS gets no calibration window
+-static const hal_flash_map_t flash_map = {
++#ifndef BOARD_EXTERNAL_DESCRIPTOR
++const hal_flash_map_t board_flash_map = {
+ 	.settings_addr = 0x711000u,
+ 	.settings_size = 0x008000u,	// 8 sectors
+ 	.journal_addr = 0x719000u,	// 2 sectors
+@@ -268,10 +197,11 @@ static const hal_flash_map_t flash_map = {
+ 	.native_addr = 0xF00000u,
+ 	.native_size = 0x100000u,
+ };
++#endif
+ static const hrc_flash_cfg_t flash_cfg = {
+ 	.cs_pin = PIN_FLASH_CS,
+ 	.write_floor = 0x700000u,	// hardware-dm32.md 10.1
+-	.map = &flash_map,
++	.map = &board_flash_map,
+ };
+ 
+ #if CONFIG_GPS
+@@ -286,11 +216,15 @@ static const hrc_gps_cfg_t gps_cfg = {
+ #endif
+ 
+ #if CONFIG_BCAST_FM
+-// The RDA5807M on PTA25 / PTA26 (hardware-dm32.md 8.7): no enable line is known; its audio is assumed to reach the
+-// amplifier as on the other FD6818 radio (bring-up B4)
++// The RDA5807M on PTA25 / PTA26 (hardware-dm32.md 8.7): no enable line is known unless the board's pins.h gives
++// PIN_BCAST_EN and BCAST_EN_ON_LEVEL; its audio is assumed to reach the amplifier as on the other FD6818 radio (bring-up B4)
+ static const hrc_bcast_cfg_t bcast_cfg = {
+ 	.sda_pin = PIN_BCAST_SDA, .scl_pin = PIN_BCAST_SCL,
++#ifdef PIN_BCAST_EN
++	.enable_pin = PIN_BCAST_EN, .enable_level = BCAST_EN_ON_LEVEL,
++#else
+ 	.enable_pin = HRC_BCAST_NO_PIN,
++#endif
+ 	.audio_path = dm32_bcast_audio,
+ };
+ #endif
+@@ -299,7 +233,7 @@ void board_init(void)
+ {
+ 	hrc_flash_spi0_configure(&flash_cfg);
+ 	lcdbus = xSemaphoreCreateRecursiveMutex();
+-	dm32_power.init();
++	board_power.init();
+ 	dm32_flash.init();
+ 	bf_cal_load(&hrc_flash_spi0, 0x710000u);	// other firmware may keep a decoded copy there
+ #if CONFIG_GPS
+diff --git a/boards/dm32/board_fields.h b/boards/dm32/board_fields.h
+new file mode 100644
+index 0000000..d066b20
+--- /dev/null
++++ b/boards/dm32/board_fields.h
+@@ -0,0 +1,65 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// The board_t fields the DM-32UV and the boards built from its sources share (boards/dm36): included inside a
++// board_t initializer after .name and the board's own band pointers
++	// CAP_DTMF_SIDE_ON_AIR: a digit takes the microphone off the analog FM path, and then what the codec plays goes on
++	// air too (radio_dm32.c, tx_tone_side; hardware-dm32.md 9)
++	.caps = CAP_KEYPAD | CAP_ENCODER | (CONFIG_GPS ? CAP_GPS : 0) | (CONFIG_DMR ? CAP_DMR | CAP_BEEP_NOT_ON_AIR : 0) |
++		(CONFIG_AM_RX ? CAP_AM_RX : 0) | (CONFIG_BCAST_FM ? CAP_BCAST_FM : 0) | CAP_DTMF_SIDE_ON_AIR,
++	.bands = bands,
++	.band_count = sizeof(bands) / sizeof(bands[0]),
++#if CONFIG_RX_EXT
++	.rx_ext_count = 3,
++	.rx_ext_on = &rx_ext_on,
++#endif
++	.power_count = sizeof(power_names) / sizeof(power_names[0]),
++	.power_names = power_names,
++	.power_default = 1,	// low
++	.display = &dm32_display,
++	.input = &dm32_input,
++	.keymap = keymap,
++	.keymap_len = sizeof(keymap) / sizeof(keymap[0]),
++	.side_keys = side_keys,
++	.side_key_names = side_key_names,
++	.side_key_count = sizeof(side_keys),
++	.home_keys = home_keys,
++	.home_key_names = home_key_names,
++	.home_key_count = sizeof(home_keys),
++	.radio = &dm32_radio,
++	.power = &dm32_power,
++	.flash = &hrc_flash_spi0,
++#if CONFIG_DIAG || (CONFIG_DEBUGLINK && CONFIG_DMR)
++	.diag_line = dm32_diag_line,
++#endif
++#if CONFIG_DIAG
++	.diag_reset = dm32_diag_reset,
++#endif
++#if CONFIG_DMR
++	.dmr = &hrc_dmr,
++	.audio = &hrc_audio_pcm,
++	.vocoder = &hrc_vocoder,
++#if CONFIG_DMR_REPLAY
++	.dmr_replay = dmr_replay,
++#endif
++#if CONFIG_AIR
++	.air = &hrc_air,		// the physical layer and the receive copy (modem-hrc7000.md 10)
++	.baseband = &hrc_baseband,
++#endif
++#endif
++#if CONFIG_APRS_AFSK || CONFIG_CW
++	.afsk = &hrc_afsk,
++#endif
++#if CONFIG_HOSTLINK
++	.host_port = &hrc_host_uart_stream,
++#endif
++#if CONFIG_NET_PPP
++	.netif = &hostlink_ppp_netif,	// IPv4 over PPP on the programming cable's UART (docs/spec/ppp.md)
++#endif
++#if CONFIG_GPS
++	.gps = &hrc_gps,	// CAP_GPS: the module is fitted, but say so only once it has been heard
++#endif
++	.system = &hrc_system,
++	.chip_reg = dm32_chip_reg,
++#if CONFIG_BCAST_FM
++	.bcast = &rda5807m_hal,
++#endif
+diff --git a/boards/dm32/board_keys.h b/boards/dm32/board_keys.h
+new file mode 100644
+index 0000000..17844c7
+--- /dev/null
++++ b/boards/dm32/board_keys.h
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// docs/ux/information-architecture.md 7.1 (the DM-32 has no top key; SK1 / SK2 are the side keys below the PTT)
++static const keymap_entry_t keymap[] = {
++	{ KEY_GREEN, ACT_SELECT, ACT_SELECT, false, false, 'A' },
++	{ KEY_RED, ACT_BACK, ACT_BACK, false, false, 'D' },
++	{ KEY_UP, ACT_NAV_UP, ACT_NAV_UP, false, true, 'B' },
++	{ KEY_DOWN, ACT_NAV_DOWN, ACT_NAV_DOWN, false, true, 'C' },
++	{ KEY_LEFT, ACT_NAV_LEFT, ACT_USER_1, false, true, 0 },
++	{ KEY_RIGHT, ACT_NAV_RIGHT, ACT_USER_4, false, true, 0 },
++	{ KEY_STAR, ACT_QUICK, ACT_QUICK, false, false, '*' },
++	{ KEY_HASH, ACT_CONTEXT, ACT_CONTEXT, false, false, '#' },
++	{ KEY_0, ACT_DIGIT_0, ACT_DIGIT_0, false, false, 0 },
++	{ KEY_1, ACT_DIGIT_1, ACT_DIGIT_1, false, false, 0 },
++	{ KEY_2, ACT_DIGIT_2, ACT_DIGIT_2, false, false, 0 },
++	{ KEY_3, ACT_DIGIT_3, ACT_DIGIT_3, false, false, 0 },
++	{ KEY_4, ACT_DIGIT_4, ACT_DIGIT_4, false, false, 0 },
++	{ KEY_5, ACT_DIGIT_5, ACT_DIGIT_5, false, false, 0 },
++	{ KEY_6, ACT_DIGIT_6, ACT_DIGIT_6, false, false, 0 },
++	{ KEY_7, ACT_DIGIT_7, ACT_DIGIT_7, false, false, 0 },
++	{ KEY_8, ACT_DIGIT_8, ACT_DIGIT_8, false, false, 0 },
++	{ KEY_9, ACT_DIGIT_9, ACT_DIGIT_9, false, false, 0 },
++	// Capsule's side keys: SK1 scans, held it goes to broadcast FM and held again back; SK2 turns dual watch on and off
++	{ KEY_SK1, ACT_SCAN, ACT_BCAST_TOGGLE, false, false, 0 },
++	{ KEY_SK2, ACT_DUAL_WATCH, ACT_USER_2, false, false, 0 },
++	{ KEY_PTT, ACT_PTT, ACT_PTT, true, false, 0 },
++};
++
++// Reassignable in Settings > Keys and the codeplug (core/input/keyassign.h): the side keys top to bottom
++static const uint8_t side_keys[] = { KEY_SK1, KEY_SK2 };
++static const char *const side_key_names[] = { "SK1", "SK2" };
++// The arrows left and right of the 4-way key are printed P1 and P2: programmable on Home, arrows in the menus
++static const uint8_t home_keys[] = { KEY_LEFT, KEY_RIGHT };
++static const char *const home_key_names[] = { "P1", "P2" };
+diff --git a/boards/dm32/diag_dm32.c b/boards/dm32/diag_dm32.c
+index d2c7f74..8814b79 100644
+--- a/boards/dm32/diag_dm32.c
++++ b/boards/dm32/diag_dm32.c
+@@ -178,10 +178,18 @@ bool dm32_diag_line(uint8_t i, char *buf, uint8_t len)
+ #endif
+ 		break;
+ 	}
+-	case 9:	// key scans with the PTT pin low taken for host serial data (hardware-dm32.md 6.2)
++	case 9: {	// key scans with the PTT pin low taken for host serial data, the gate's state (0 up, 1 low, 2 pressed,
++			// 3 released by noise) and the held presses a flagged character ended (hardware-dm32.md 6.2)
++		uint8_t st, nr;
++		dm32_input_ptt_gate(&st, &nr);
+ 		put(&o, "ptt ign ");
+ 		put_u(&o, dm32_input_ptt_ignored());
++		put(&o, " st ");
++		put_u(&o, st);
++		put(&o, " nr ");
++		put_u(&o, nr);
+ 		break;
++	}
+ #if CONFIG_DMR
+ 	case 10: {
+ 		uint32_t b, ov, un;
+diff --git a/boards/dm32/display_dm32.c b/boards/dm32/display_dm32.c
+index 436736a..2269ea1 100644
+--- a/boards/dm32/display_dm32.c
++++ b/boards/dm32/display_dm32.c
+@@ -8,7 +8,7 @@
+ // pins to the controller itself, so the key scan may leave them as GPIOs when it unlocks.
+ #include "dm32.h"
+ #include "config.h"
+-#include "pins.h"
++#include <pins.h>
+ #include "platform.h"
+ #include "hal_time.h"
+ #include "display/st7789/st7789.h"
+diff --git a/boards/dm32/dm32.h b/boards/dm32/dm32.h
+index 59c49ff..3d711a4 100644
+--- a/boards/dm32/dm32.h
++++ b/boards/dm32/dm32.h
+@@ -18,15 +18,18 @@ extern hal_flash_t hrc_flash_spi0;
+ #define dm32_flash hrc_flash_spi0
+ 
+ // Ops each board file provides
++extern const hal_flash_map_t board_flash_map;
+ extern const hal_display_t dm32_display;
+ extern const hal_input_t dm32_input;
+ // Key scans with the PTT pin low that were ignored as host serial data (hardware-dm32.md 6.2)
+ uint32_t dm32_input_ptt_ignored(void);
++// The shared-line gate's state (SHARED_PTT_*) and its count of held presses ended by a flagged character
++void dm32_input_ptt_gate(uint8_t *state, uint8_t *noise_releases);
+ bool dm32_radio_transmitting(void);	// the radio is keyed (the shared PTT line's gate)
+ extern const hal_radio_t dm32_radio;
+ // The debug link's CHIP_REG for the FD6818 (board.chip_reg)
+ bool dm32_chip_reg(uint8_t chip, uint8_t page, uint8_t reg, uint32_t *val, bool write);
+-extern const hal_power_t dm32_power;
++extern const hal_power_t board_power;
+ 
+ // Physical key bits returned by dm32_input.scan() (matrix in docs/spec/hardware-dm32.md 6.1, 6.2)
+ enum {
+@@ -59,6 +62,7 @@ typedef struct {
+ 	char rf_setup;			// the RF section (hardware-dm32.md 8.10): A classic, B newer, - neither locked
+ } dm32_radio_diag_t;
+ void dm32_radio_diag(dm32_radio_diag_t *d);
++char dm32_rf_setup(void);	// the RF section start-up found, as rf_setup: no bus traffic
+ bool dm32_diag_line(uint8_t i, char *buf, uint8_t len);
+ void dm32_diag_reset(void);
+ 
+diff --git a/boards/dm32/input_dm32.c b/boards/dm32/input_dm32.c
+index a2d59d2..1ddb830 100644
+--- a/boards/dm32/input_dm32.c
++++ b/boards/dm32/input_dm32.c
+@@ -4,7 +4,7 @@
+ // The keypad rows are LCD DB0-DB4: a scan takes them back from the LCD controller under the LCD bus lock. SK1 / SK2
+ // pull columns 3 / 4 low with no row driven (keymatrix.h).
+ #include "dm32.h"
+-#include "pins.h"
++#include <pins.h>
+ #include "platform.h"
+ #include "hal_time.h"
+ #include "input/keymatrix/keymatrix.h"
+@@ -14,15 +14,24 @@
+ #define DIPLEX2_DB0_DB6_GPIO	(0x7Fu << 9)	// IO_DIPLEX2 bits 9-15: DB0-DB6 as GPIOs
+ #define N			KEYMATRIX_NONE
+ 
+-// [row][column 1..4] (6.1)
+-static const uint8_t map[KEY_ROWS * KEY_COLS] = {
++// [row][column 1..4] (6.1); a board on these sources with its keys elsewhere on the same matrix gives BOARD_KEY_MAP
++static const uint8_t map[KEY_ROWS * KEY_COLS] =
++#ifdef BOARD_KEY_MAP
++	BOARD_KEY_MAP;
++#else
++{
+ 	KEY_GREEN, KEY_3, KEY_2, KEY_1,
+ 	KEY_LEFT, KEY_6, KEY_5, KEY_4,
+ 	KEY_RIGHT, KEY_9, KEY_8, KEY_7,
+ 	KEY_RED, KEY_HASH, KEY_0, KEY_STAR,
+ 	KEY_UP, KEY_DOWN, N, N,
+ };
++#endif
++#ifdef PIN_SK1
++static const uint8_t direct[KEY_COLS] = { N, N, N, N };	// the side keys have their own pins (scan())
++#else
+ static const uint8_t direct[KEY_COLS] = { N, N, KEY_SK1, KEY_SK2 };
++#endif
+ static const keymatrix_t matrix = { .rows = KEY_ROWS, .cols = KEY_COLS, .map = map, .direct = direct };
+ 
+ static uint32_t last_raw, stable;
+@@ -108,6 +117,9 @@ static uint32_t scan(void)
+ {
+ 	hrc_gpio_watch_scan();
+ 	uint32_t raw = scan_matrix();
++#ifdef PIN_SK1
++	raw |= (hrc_pin_read(PIN_SK1) ? 0u : 1u << KEY_SK1) | (hrc_pin_read(PIN_SK2) ? 0u : 1u << KEY_SK2);	// low = pressed
++#endif
+ 	shared_ptt_line_t line = { .flagged = hrc_host_uart_line_errors(), .keyed = dm32_radio_transmitting() };
+ 	line.rx_seen = hrc_host_uart_last_rx(&line.rx_ms);
+ 	line.tx_seen = hrc_host_uart_last_tx(&line.tx_ms);
+@@ -154,3 +166,10 @@ uint32_t dm32_input_ptt_ignored(void)
+ {
+ 	return ptt_gate.ignored;
+ }
++
++// The gate's state (SHARED_PTT_*) and the held presses a flagged character ended (diag line)
++void dm32_input_ptt_gate(uint8_t *state, uint8_t *noise_releases)
++{
++	*state = ptt_gate.state;
++	*noise_releases = ptt_gate.noise_releases;
++}
+diff --git a/boards/dm32/pins.h b/boards/dm32/pins.h
+index f9ba647..ffc3917 100644
+--- a/boards/dm32/pins.h
++++ b/boards/dm32/pins.h
+@@ -4,6 +4,10 @@
+ #ifndef DM32_PINS_H
+ #define DM32_PINS_H
+ 
++// Meter-calibrated ADC counts per 10 V (hardware-dm32.md 3.7).
++#define BAT_RAW_PER_10V		832u
++#define KNOB_ADC_CH		0u		// the volume knob on a board with an ADC pot: ADC0_IN, PTC15
++
+ #define PIN_FD_CLK		0x07	// FD6818 serial clock (bit-banged)
+ #define PIN_FD_DATA		0x08	// FD6818 serial data, bidirectional
+ #define PIN_GPS_RXD		0x09	// UART1 RXD (peripheral)
+@@ -29,6 +33,7 @@
+ #define GPS_POWER_ON_LEVEL	false	// low = GPS on (hardware-dm32.md 12)
+ #define PIN_MIC_PATH		0x2E	// 1 = mic to the analog FM path, 0 = to the DMR codec
+ #define PIN_SPK_SOURCE		0x2F	// 1 = the FD6818's audio to the speaker, 0 = into the HR_C7000 (DMR receive)
++#define SPK_SOURCE_FD6818	1	// the level of PIN_SPK_SOURCE that gives the speaker the FD6818's audio
+ #define PIN_KEY_COL1		0x31	// keypad columns 1-4 (0x31-0x34), low = key closed
+ #define PIN_KEY_COL4		0x34
+ #define PIN_AMP_EN		0x35	// audio power amplifier, high = on
+diff --git a/boards/dm32/power_dm32.c b/boards/dm32/power_dm32.c
+index 96adba3..ee2ba3e 100644
+--- a/boards/dm32/power_dm32.c
++++ b/boards/dm32/power_dm32.c
+@@ -1,9 +1,8 @@
+ // SPDX-License-Identifier: MIT
+ // Copyright (c) 2026 The RadioFoundry Authors
+ // DM-32UV power latch and switch, battery on ADC channel C, status LEDs (docs/spec/hardware-dm32.md 3.7, 6.4, 6.5).
+-// The volume knob isn't read by any firmware seen (it is on the audio amplifier), so volume() is -1.
+ #include "dm32.h"
+-#include "pins.h"
++#include <pins.h>
+ #include "platform.h"
+ #include "audio_pcm.h"
+ #include "hal_time.h"
+@@ -11,15 +10,22 @@
+ 
+ // 2S Li-ion: raw / 8.32 = volts x 10. The port's raw / 8.2 read 8.21 V where a meter on the pack read 8.09 V (radio
+ // on vs. off, about 30 mV of load), so 8.32 (hardware-dm32.md 3.7). 6.4 V is where the old port warned
++#ifndef BAT_RAW_PER_10V	// a board built from these sources may give its own (boards/dm36/pins.h)
+ #define BAT_RAW_PER_10V		832u		// ADC counts per 10 V
++#endif
+ #define SWITCH_SAMPLES		3
+ 
++#define DIPLEX2_ADC0_GPIO	(1u << 19)	// IO_DIPLEX2: 1 = PTC15 a GPIO, 0 = ADC0_IN (hardware-dm32.md 3.7)
++
+ static battery_avg_t bat;
+ static uint8_t off_count;
+ 
+ static void init(void)
+ {
+ 	hrc_adc_init();
++#ifdef KNOB_CURVE
++	IO_DIPLEX2 &= ~DIPLEX2_ADC0_GPIO;
++#endif
+ 	hrc_pin_out(PIN_POWER_LATCH, true);
+ 	hrc_pin_in(PIN_POWER_SWITCH);
+ 	bat.valid = false;
+@@ -48,7 +54,24 @@ static uint8_t battery_pct(void)
+ 
+ static int8_t volume(void)
+ {
++#ifdef KNOB_CURVE
++	// The knob's raw reading at equal fractions of its travel (a tapered pot): interpolate back to travel, so equal
++	// turns give equal volume steps. The ADC's noise is about one count, under the core's 2 % filter everywhere
++	static const uint16_t curve[] = KNOB_CURVE;
++	enum { N = sizeof curve / sizeof curve[0] - 1 };
++	unsigned raw = hrc_adc_read(KNOB_ADC_CH);
++	int now = 100;
++	if (raw < curve[N]) {
++		unsigned i = 0;
++		while (raw >= curve[i + 1]) {
++			i++;
++		}
++		now = (int)((i * 100u + (raw - curve[i]) * 100u / (curve[i + 1] - curve[i])) / N);
++	}
++	return (int8_t)now;
++#else
+ 	return -1;
++#endif
+ }
+ 
+ // GPIO 0x10 reads 1 once the knob is turned off; three readings in a row before believing it
+@@ -69,7 +92,7 @@ static void led(uint8_t which, bool on)
+ 	hrc_pin_write(which == LED_RED ? PIN_LED_RED : PIN_LED_GREEN, on);
+ }
+ 
+-const hal_power_t dm32_power = {
++const hal_power_t board_power = {
+ 	.init = init,
+ 	.latch = latch,
+ 	.battery_mv = battery_mv,
+diff --git a/boards/dm32/radio_dm32.c b/boards/dm32/radio_dm32.c
+index 18796a3..4d4eae1 100644
+--- a/boards/dm32/radio_dm32.c
++++ b/boards/dm32/radio_dm32.c
+@@ -8,13 +8,17 @@
+ // interrupts off (the bus's crit_enter); a frame takes about 50 us.
+ #include "dm32.h"
+ #include "config.h"
+-#include "pins.h"
++#include <pins.h>	// the board's own first (boards/dm36 with -I)
++#ifdef BOARD_VOLUME_HEADER
++#include BOARD_VOLUME_HEADER
++#endif
+ #include "platform.h"
+ #include "hal_time.h"
+ #include "hal_dtmf.h"
+ #include "rf/fd6818/fd6818.h"
+ #include "modem/hrc7000/hrc7000.h"
+ #include "fm_rx_audio.h"
++#include "audio_route.h"
+ #include "hrc_afsk.h"
+ #include "radio/ref_trim.h"
+ #include "radio/pa_keyup.h"
+@@ -59,11 +63,22 @@ _Static_assert(KEYUP_BOOST_US <= KEYUP_MAX_AHEAD_US && KEYUP_PA_US_VHF <= KEYUP_
+ _Static_assert(SWITCH_AHEAD_US + KEYUP_PA_US_VHF <= SWITCH_AHEAD_SIMPLEX_MAX_US &&
+ 	       SWITCH_AHEAD_US + KEYUP_PA_US_UHF <= SWITCH_AHEAD_SIMPLEX_MAX_US,
+ 	       "the simplex switch to TX must come after the inbound burst before ours");
++// A board whose levels aren't set with a wattmeter gives BOARD_POWER_CAL_STEPS, the five levels' steps of the
++// calibration's nine (drivers/cal/baofeng), and BOARD_KEYUP_VHF / BOARD_KEYUP_UHF (knee, slope in µs) for its PA with
++// the dead zone's key-up. Its PA keys up and down at once: the levels in watts and the ramps of power_levels.h are
++// this radio's PA's
+ #if CONFIG_DMR
++// A board's own PA key-up (BOARD_KEYUP_VHF / _UHF: knee, slope in us), else the DM-32UV's measured one
++#define KEYUP_KS_(knee, slope)	.knee_us = (knee), .slope_us = (slope)
++#define KEYUP_KS(ks)		KEYUP_KS_(ks)	// expands the pair first
++#ifndef BOARD_KEYUP_VHF
++#define BOARD_KEYUP_VHF		520, 600
++#define BOARD_KEYUP_UHF		500, 1350	// measured: pa_cal.py, pa_shape.py
++#endif
+ static const pa_keyup_cfg_t keyup_cfg[2] = {
+-	{ .dead_pm = 650, .knee_us = 520, .slope_us = 600, .window_us = KEYUP_BOOST_US,
++	{ .dead_pm = 650, KEYUP_KS(BOARD_KEYUP_VHF), .window_us = KEYUP_BOOST_US,
+ 	  .settle_us = KEYUP_DRIVE_US_VHF, .pa_us = KEYUP_PA_US_VHF },
+-	{ .dead_pm = 793, .knee_us = 500, .slope_us = 1350, .window_us = KEYUP_BOOST_US,	// measured: pa_cal.py, pa_shape.py
++	{ .dead_pm = 793, KEYUP_KS(BOARD_KEYUP_UHF), .window_us = KEYUP_BOOST_US,
+ 	  .settle_us = KEYUP_DRIVE_US_UHF, .pa_us = KEYUP_PA_US_UHF },
+ };
+ #endif
+@@ -131,10 +146,27 @@ static uint16_t last_rssi_raw, last_noise_raw;
+ static radio_status_t last_rx_status = { .rssi_dbm = -160, .noise = UINT8_MAX };
+ static bool pcm_on;		// a beep or DMR voice plays through the codec
+ static bool rx_audio;		// the squelch is open (the radio's audio hook)
++#ifdef BOARD_VOLUME_HEADER
++static uint8_t vol_step = RADIO_VOLUME_DEFAULT;
++static bool vol_muted;
++#endif
+ static bool asleep;		// the receiver is powered down between listen windows (rx_sleep)
+ static bool aprs_listen;	// APRS takes the HR_C7000's FM audio (aprs_listen_route)
+ static bool afsk_tx;		// APRS tones play through the prompt FIFO into the modulator (afsk_tx_route)
+ 
++// A board's own stock audio usages (audio_route.h): BOARD_PATH_PIN_BY_MODE, PTB14 by the mode (FM low, DMR high, never
++// by a transmission or a tone) instead of as PTB15's complement; BOARD_FM_AF_GATED, the FD6818's AF output muted in FM
++// while a tone plays or the squelch is closed
++#ifndef BOARD_PATH_PIN_BY_MODE
++#define BOARD_PATH_PIN_BY_MODE	0
++#endif
++#ifndef BOARD_FM_AF_GATED
++#define BOARD_FM_AF_GATED	0
++#endif
++
++// A PCM callback may write the FM output only after RF setup has finished.
++static volatile bool fm_af_ready;
++
+ // The speaker amplifier is on while any user wants it
+ #define AMP_RADIO	0x01u	// receive audio
+ #define AMP_PCM		0x02u	// speaker PCM
+@@ -149,14 +181,21 @@ static void fm_signal_mic_route(void)
+ {
+ 	bool muted = dtmf_mic_muted || afsk_tx;
+ 	hrc7000_codec_mute(&modem, muted, false);
+-	hrc_pin_write(PIN_MIC_PATH, !muted);
++	if (!BOARD_PATH_PIN_BY_MODE) {	// a board whose PTB14 follows the mode keeps it (boards/dm36)
++		hrc_pin_write(PIN_MIC_PATH, !muted);
++	}
+ }
+ #endif
+ 
+ static void speaker_source(void);
+ static void rx_gate(void);
++static void speaker_pcm(bool on);
+ static void ring_play(void);
+ static void amp(uint8_t who, bool on);
++static void audio(bool on);
++#ifdef BOARD_VOLUME_HEADER
++static void vol_apply(void);
++#endif
+ static void tx_tone_side(bool on);
+ 
+ // ---- FD6818 bus ----
+@@ -377,10 +416,13 @@ static void aprs_listen_route(bool on);
+ 
+ // PCM amplitude with the microphone off the analog FM path (RadioFoundry #875). A level of 50 gives
+ // PCM amplitude 450, about 3.2 kHz peak with Bell 202 tones at 25 kHz channel width.
++#ifndef BOARD_AFSK_AMP_PER_LEVEL
++#define BOARD_AFSK_AMP_PER_LEVEL 9
++#endif
+ static const hrc_afsk_board_t afsk_board = {
+ 	.listen = aprs_listen_route,
+ #if CONFIG_APRS_AFSK
+-	.tx_route = afsk_tx_route, .amp_per_level = 9,
++	.tx_route = afsk_tx_route, .amp_per_level = BOARD_AFSK_AMP_PER_LEVEL,
+ #endif
+ };
+ #endif
+@@ -390,9 +432,13 @@ static const hrc_afsk_board_t afsk_board = {
+ // Which RF section the radio has (hardware-dm32.md 8.10): the default set-up, tuned, locks the classic section's
+ // synthesizer and never the newer one's; set-up B locks both, so the default goes first (fd6818_detect). Neither
+ // locking leaves the default and blocks transmitting: on the wrong set-up the newer section transmitted 74 MHz off
++#ifndef BOARD_FD6818_VARIANT_B
++#define BOARD_FD6818_VARIANT_B	fd6818_variant_b_dmr6943
++#endif
++
+ static void rf_detect(void)
+ {
+-	static const fd6818_variant_t *const v[] = { &fd6818_variant_default, &fd6818_variant_b_dmr6943 };
++	static const fd6818_variant_t *const v[] = { &fd6818_variant_default, &BOARD_FD6818_VARIANT_B };
+ 	uint8_t i = fd6818_detect(&fd, &fd_bus.bus, v, 2, RF_PROBE_HZ, RF_LOCK_MS);
+ 	rf_b = i == 1;
+ 	rf_unlocked = i == 2;
+@@ -424,11 +470,17 @@ static void init(void)
+ 	hrc_pin_out(PIN_FD_CS, true);
+ 	hrc_pin_out(PIN_FD_CLK, false);
+ 	rfbus_3w_attach(&fd_bus, &fd_bus_pins);
++	if (BOARD_FM_AF_GATED) {
++		fm_af_ready = false;
++	}
+ 	rf_detect();
+ 	mode = RADIO_MODE_FM;
++	if (BOARD_FM_AF_GATED) {
++		fm_af_ready = true;
++	}
+ 
+ 	hrc_dmr_board_init(&modem, &dmr_board);
+-	hrc_audio_pcm_attach(&modem, dm32_speaker_pcm);
++	hrc_audio_pcm_attach(&modem, speaker_pcm);
+ 	hrc_fm_rx_attach(&modem);
+ #if CONFIG_APRS_AFSK || CONFIG_CW
+ 	hrc_afsk_attach(&modem, &afsk_board);
+@@ -459,6 +511,9 @@ static void set_mode(radio_mode_t m)
+ 	if (m == mode) {
+ 		return;
+ 	}
++	if (BOARD_FM_AF_GATED) {
++		fm_af_ready = false;	// the mode table owns 0x47 even if a beep ends during the switch
++	}
+ 	if (m == RADIO_MODE_DMR && CONFIG_DMR) {
+ 		fd6818_set_mode(&fd, FD6818_MODE_DMR);	// the FM channel's receive tone off (0x51 would key it on the 4FSK)
+ 		css_words(false);
+@@ -473,7 +528,13 @@ static void set_mode(radio_mode_t m)
+ 		fd6818_set_mode(&fd, FD6818_MODE_FM);
+ 		hrc7000_fm_idle(&modem);
+ 		mode = RADIO_MODE_FM;
++		if (BOARD_FM_AF_GATED) {
++			fm_af_ready = true;
++		}
+ 	}
++#ifdef BOARD_VOLUME_HEADER
++	vol_apply();		// the mode tables wrote 0x48 back to 0xBBBF
++#endif
+ 	have_rx = false;	// the next rx() retunes everything
+ }
+ 
+@@ -518,6 +579,9 @@ static bool rx_tune(uint32_t hz, radio_bw_t bw, const subtone_t *tone, bool am,
+ 		css_words(tone != NULL && (tone->type == TONE_DCS || tone->type == TONE_DCS_INV));
+ #if CONFIG_AM_RX
+ 		fd6818_set_am(&fd, am);	// every AM tune: full gain again for the new channel; FM: AM off
++#endif
++#ifdef BOARD_VOLUME_HEADER
++		vol_apply();
+ #endif
+ 	}
+ 	rx_hz = hz;
+@@ -574,7 +638,11 @@ static uint16_t level_drive(uint32_t hz, uint8_t level)
+ 		uint16_t drive = bf_cal_power_level(TX_BENCH_VHF_CAL_HZ, 0);
+ 		return drive < TX_BENCH_DAC_MAX ? drive : TX_BENCH_DAC_MAX;
+ 	}
++#ifdef BOARD_POWER_CAL_STEPS
++	static const uint8_t step[5] = BOARD_POWER_CAL_STEPS;
++#else
+ 	static const uint8_t step[5] = { 0, 1, 4, 6, 8 };
++#endif
+ 	return bf_cal_power_level(hz, step[level > 4u ? 4u : level]);
+ }
+ 
+@@ -633,7 +701,9 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tone)
+ 		// 8.5 "Enter DMR TX": the PA select and drive wait for each burst's sequence. Between bursts the radio
+ 		// receives: the FD6818 in RX and the LNA on until the RF task switches to the first burst (burst_on). In TX
+ 		// here, the hotspot, which keys to listen, heard nothing until its first burst
+-		hrc_pin_write(PIN_MIC_PATH, false);
++		if (!BOARD_PATH_PIN_BY_MODE) {
++			hrc_pin_write(PIN_MIC_PATH, false);
++		}
+ 		lna(have_rx ? rx_hz : hz, true);
+ 		fd6818_set_bandwidth(&fd, fd.variant->bw_dmr);
+ 		fd6818_set_state(&fd, FD6818_STATE_RX);
+@@ -654,7 +724,9 @@ static bool tx(uint32_t hz, radio_bw_t bw, uint8_t power, const subtone_t *tone)
+ 		hrc7000_set_subtone(&modem, true, c7_tone(tone != NULL ? tone->type : TONE_NONE),
+ 			tone != NULL ? tone->value : 0);	// before FM_PTT: the modem takes the DCS code then
+ 		hrc7000_fm_tx(&modem, tx_wide);
+-		hrc_pin_write(PIN_MIC_PATH, true);
++		if (!BOARD_PATH_PIN_BY_MODE) {
++			hrc_pin_write(PIN_MIC_PATH, true);
++		}
+ 		fd6818_set_bandwidth(&fd, fm_bw_reg(bw));
+ 		fd6818_set_state(&fd, FD6818_STATE_TX);
+ 		fd6818_tx_audio(&fd, true);
+@@ -842,17 +914,24 @@ uint8_t dm32_vox_level(void)
+ 
+ static void speaker_source(void)
+ {
+-	// The FD6818's output is squelched noise while the squelch is closed: the speaker listens to it only while it is open
+-	bool fm_open = mode == RADIO_MODE_FM && !transmitting && !pcm_on && rx_audio;
+-	bool analog = fm_open && !aprs_listen;
+-	hrc_pin_write(PIN_SPK_SOURCE, analog);
++	dm32_audio_route_t r = dm32_audio_route((dm32_audio_state_t){
++		.fm = mode == RADIO_MODE_FM, .transmitting = transmitting, .pcm = pcm_on, .rx_audio = rx_audio,
++		.aprs_listen = aprs_listen,
++	}, BOARD_PATH_PIN_BY_MODE, BOARD_FM_AF_GATED);
++	bool gate = BOARD_FM_AF_GATED && fm_af_ready && !transmitting && fd.bus != NULL;
++	if (gate && !r.af_on) {
++		fd6818_af_mute(&fd, true);
++	}
++	hrc_pin_write(PIN_SPK_SOURCE, r.fd6818_spk ? SPK_SOURCE_FD6818 : !SPK_SOURCE_FD6818);
+ 	if (!transmitting) {
+-		hrc_pin_write(PIN_MIC_PATH, !analog);
++		hrc_pin_write(PIN_MIC_PATH, r.path_pin);
++	}
++	if (gate && r.af_on) {
++		fd6818_af_mute(&fd, false);
+ 	}
+ 	if (mode == RADIO_MODE_FM && !transmitting) {
+-		bool play = fm_open && aprs_listen;
+ 		uint32_t s = hrc_irq_save();	// the AUDIO_CONTROL shadow is shared with the audio task
+-		hrc7000_audio_bits(&modem, play ? C7_AUDIO_FM_PLAY : 0, play ? 0 : C7_AUDIO_FM_PLAY);
++		hrc7000_audio_bits(&modem, r.fm_play ? C7_AUDIO_FM_PLAY : 0, r.fm_play ? 0 : C7_AUDIO_FM_PLAY);
+ 		hrc_irq_restore(s);
+ 	}
+ }
+@@ -867,10 +946,10 @@ static void aprs_listen_route(bool on)
+ 	if (rx_audio) {
+ 		amp(AMP_RADIO, false);	// the source changes under an open squelch: no click
+ 	}
+-	speaker_source();
+-	if (rx_audio) {
+-		amp(AMP_RADIO, true);
+-	}
++#ifdef BOARD_VOLUME_HEADER
++	vol_apply();
++#endif
++	audio(rx_audio);
+ 	hrc_irq_restore(s);
+ }
+ #endif
+@@ -893,10 +972,46 @@ static void rx_gate(void)
+ 	}
+ }
+ 
++#ifdef BOARD_VOLUME_HEADER
++static void vol_apply(void)
++{
++	if (fd.bus == NULL || asleep) {
++		return;		// wake() and the next tune apply it
++	}
++
++	if (mode != RADIO_MODE_FM) {
++		return;		// DMR: 0x48 is the level into the HR_C7000's demodulator, the mode table's (DMR voice uses the line out)
++	}
++	fd6818_write(&fd, 0x48, board_volume_fm(vol_step, aprs_listen));
++}
++
++static void volume(uint8_t percent)
++{
++	unsigned step = (percent * RADIO_VOLUME_MAX + 50u) / 100u;
++	if (step > RADIO_VOLUME_MAX) {
++		step = RADIO_VOLUME_MAX;
++	}
++	vol_muted = step == 0;
++	vol_step = (uint8_t)step;
++	uint8_t code = hrc7000_dac_code(hrc7000_volume_db(step, RADIO_VOLUME_DEFAULT, RADIO_VOLUME_MAX, 12));
++	if (fd.bus != NULL) {
++		hrc7000_set_dac_gain(&modem, code);
++	} else {
++		modem.dac_gain = code;	// before init(): its codec set-up writes the kept gain
++	}
++	vol_apply();
++	audio(rx_audio);	// step 0 and back: the amplifier
++}
++
++#endif
++
+ static void audio(bool on)
+ {
+ 	rx_audio = on;
+ 	rx_gate();
++#ifdef BOARD_VOLUME_HEADER
++	on = on && !vol_muted;
++#endif
+ 	if (!on) {
+ 		amp(AMP_RADIO, false);	// before the source switch, so the switch doesn't click
+ 	}
+@@ -919,7 +1034,7 @@ static void ring_play(void)
+ 
+ // Speaker PCM (a beep, DMR voice): the codec plays the CPU's samples from the prompt FIFO, the speaker listens to the
+ // codec, and the amplifier stays on for it whatever the squelch does. The modem's own FM playback is not used
+-void dm32_speaker_pcm(bool on)
++static void speaker_pcm(bool on)
+ {
+ 	uint32_t s = hrc_irq_save();	// the AUDIO_CONTROL shadow is shared with the audio task
+ 	if (on != pcm_on) {
+@@ -1080,7 +1195,12 @@ const hal_radio_t dm32_radio = {
+ #if CONFIG_DSTAR
+ 	.dstar_mic_preamp_q8 = 512u,	// +6 dB for the quiet microphone PCM path
+ #endif
++#ifdef BOARD_VOLUME_HEADER
++	.volume = volume,
++	.volume_pcm = true,	// the line out gain scales DMR voice and beeps
++#else
+ 	.volume = NULL,
++#endif
+ 	.fm_squelch_l1_margin = 2,	// loosen level 1 within the close hysteresis
+ #if CONFIG_REF_TRIM
+ 	.ref_trim = ref_trim,
+diff --git a/boards/dm36/bands.h b/boards/dm36/bands.h
+new file mode 100644
+index 0000000..e7df5e3
+--- /dev/null
++++ b/boards/dm36/bands.h
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// PA select pins are specified; calibration and safe RF output remain unverified.
++static const band_t bands[] = {
++	{ 136000000, 174000000, true },
++	{ 400000000, 480000000, true },
++#if CONFIG_AM_RX
++	{ 108000000, 136000000, false },
++#endif
++#if CONFIG_BCAST_FM
++	{ 65000000, 108000000, false },
++#endif
++#if CONFIG_RX_EXT
++	{ 16000000, 65000000, false },
++	{ 174000000, 400000000, false },
++	{ 480000000, 740000000, false },
++#endif
++};
+diff --git a/boards/dm36/board.c b/boards/dm36/board.c
+new file mode 100644
+index 0000000..0db029f
+--- /dev/null
++++ b/boards/dm36/board.c
+@@ -0,0 +1,63 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// Copyright (c) 2026 W5ADH (Capsule)
++// Baofeng DM-36: the DM-32UV's sources (BOARD_EXTERNAL_DESCRIPTOR) with this board's pins, bands, flash map and
++// descriptor. Shared display and init match hardware-dm36.md section 7; bezel insets remain unverified.
++#include "board.h"
++#include "config.h"
++#if CONFIG_GPS
++#error "This board has no GPS module"
++#endif
++#if CONFIG_DMR_REPLAY
++#include "dmr/ambe/ambeVoice.h"
++#endif
++#include "dm32.h"
++#include <pins.h>
++#include "platform.h"
++#include "hrc_afsk.h"
++#include "hrc_bcast.h"
++#if CONFIG_BCAST_FM
++#include "bcast/rda5807m/rda5807m_hal.h"
++#endif
++#if CONFIG_NET_PPP
++#include "hostlink/hostlink_ppp.h"
++#endif
++#if CONFIG_RX_EXT
++static bool rx_ext_on;
++#endif
++#include "bands.h"
++// Five of the calibration's nine power steps (BOARD_POWER_CAL_STEPS in pins.h). Labels are nominal: absolute output
++// power at each setting needs a wattmeter (hardware-dm36.md 8)
++static const char *const power_names[] = { "L-", "L", "M", "M+", "H" };
++#include "board_keys.h"
++
++#if CONFIG_DMR_REPLAY
++static uint8_t dmr_replay[AMBE_REPLAY_BYTES] __attribute__((section(".dmr_replay"), aligned(4)));
++#endif
++
++// hardware-dm36.md 10.3: RadioFoundry writes only from 0x700000 to 0xE00000; the next MiB stays reserved before the
++// native codeplug
++const hal_flash_map_t board_flash_map = {
++	.settings_addr = 0x711000u,
++	.settings_size = 0x008000u,	// 8 sectors
++	.journal_addr = 0x719000u,	// 2 sectors
++#if CONFIG_SATELLITE_TLE
++	.satellite_addr = 0x71B000u,
++	.satellite_size = 0x003000u,
++#endif
++	.openfw_eeprom = 0x700000u,
++	.openfw_flash = 0x720000u,
++	.openfw_end = 0xE00000u,
++	.calibration_addr = 0,
++	.calibration_size = 0,
++	.native_addr = 0xF00000u,
++	.native_size = 0x100000u,
++};
++
++const board_t board = {
++	.name = "Baofeng DM-36",
++#if CONFIG_BCAST_FM
++	.bcast_rx_band = &bands[2 + CONFIG_AM_RX],	// bands.h: after the two rated bands and the air band
++#endif
++#include "board_fields.h"
++};
+diff --git a/boards/dm36/board.mk b/boards/dm36/board.mk
+new file mode 100644
+index 0000000..396465f
+--- /dev/null
++++ b/boards/dm36/board.mk
+@@ -0,0 +1,10 @@
++# SPDX-License-Identifier: MIT
++# Copyright (c) 2026 The RadioFoundry Authors
++# Board wiring and layout: docs/spec/hardware-dm36.md.
++include boards/dm32/board.mk
++BOARD_DIRS := boards/dm36 $(BOARD_DIRS)
++MCU_DEFS += -DBOARD_EXTERNAL_DESCRIPTOR -Iboards/dm36 -Iboards/dm32
++LDSCRIPT := boards/dm36/memory.ld
++# Preserve the 48 KiB stock bootloader (hardware-dm36.md 2).
++APP_BASE := 0x0300C000
++# The board flash map reserves 0xE00000..0xEFFFFF before the native codeplug (hardware-dm36.md 10.3).
+diff --git a/boards/dm36/board.toml b/boards/dm36/board.toml
+new file mode 100644
+index 0000000..5abaec5
+--- /dev/null
++++ b/boards/dm36/board.toml
+@@ -0,0 +1,113 @@
++# SPDX-License-Identifier: MIT
++# Copyright (c) 2026 The RadioFoundry Authors
++id = "dm36"
++name = "Baofeng DM-36"
++maker = "Baofeng"
++model = "DM-36"
++also = ["DM36UV", "DM36PRO", "DM36 PLUS", "DM36Ultra", "MD36UV", "AT36D", "GT36D"]
++kind = "handheld"
++order = 21
++# RadioFoundry writes only from 0x700000 to 0xE00000 (docs/spec/hardware-dm36.md 10.3): the radio's own data below it
++# stays for going back, and the next MiB stays reserved before the native codeplug
++
++[docs]
++hardware = "docs/spec/hardware-dm36.md"
++
++[hardware]
++bands = "136-174 / 400-470 MHz rated, UHF tuning to 480 MHz"
++power = "4.4 W VHF / 4.1 W UHF (FCC); the levels are the factory calibration's, checked on frequency at the lowest only"
++display = "2.0 inch 240x320 color, ST7789-class"
++# Shared renderer; bezel-safe insets remain unverified.
++gallery = "240x320i10x5"
++clock = { rtc = "backed", note = "RTC coin cell visible in the board photo; wiring unverified" }
++unconfirmed = { BT_PTT = "whether a Bluetooth module is fitted is not known (docs/spec/hardware-dm36.md)" }
++
++[status]
++level = "bring-up"
++summary = "Boot and debug link verified over the programming cable. Two-way FM and DMR voice checks are pending on this build."
++release = "testing"
++
++# The codec source is the handset backup. There is no release container.
++[flash]
++family = "serial-loader"
++keep_codec = false
++stock_versions = []
++backup = { stock = "none", rfoundry = "none", spi_size = 0x1000000 }
++notice = "Bring-up only; no release offered. First write requires owner supervision through the boot ROM stub, verified backups of both flashes, and a recovery plan. Preserve the bootloader; data flash writes only from 0x700000 (hardware-dm36.md 10.3). DMR voice uses the stock codec from a program flash read of the radio (hardware-dm36.md 2.1). Do not use the stock updater."
++
++[[flash.protect]]
++mem = "data"
++start = 0x000000
++end = 0x0C9000
++what = "radio-owned header and native codeplug pool, including factory calibration (hardware-dm36.md 10)"
++
++[[flash.protect]]
++mem = "data"
++start = 0x0C9000
++end = 0x149000
++what = "dense radio-owned data (hardware-dm36.md 10)"
++
++[[flash.protect]]
++mem = "data"
++start = 0x150000
++end = 0x176000
++what = "boot images (hardware-dm36.md 10)"
++
++[[flash.protect]]
++mem = "data"
++start = 0x180000
++end = 0x1FA000
++what = "radio-owned tables and fonts (hardware-dm36.md 10)"
++
++[[flash.protect]]
++mem = "data"
++start = 0x201000
++end = 0x27E000
++what = "radio-owned data and voice prompts (hardware-dm36.md 10)"
++
++[[flash.protect]]
++mem = "data"
++start = 0x6DC000
++end = 0x6E8000
++what = "sparse radio-owned sectors (hardware-dm36.md 10)"
++
++[flash.bootloader]
++keys = "PTT + SK1 (reported)"
++hold = ["ptt", "sk1"]
++steps = [
++    "With the owner supervising, verify complete program- and data-flash backups and the recovery procedure before any write.",
++    "Enter the SoC boot ROM and load the universal stub with this board profile; do not use the stock updater.",
++    "Confirm the target, image bounds and readback plan; write only the reviewed application at program offset 0xC000, preserving 0x0000-0xBFFF.",
++    "Keep data flash read-only. Read back and compare the application before attempting a supervised first boot.",
++]
++id = "BFUV36-V1"
++
++# The universal HR_C7000 stub's board profile: the radio's backup was read through it (hardware-dm36.md 2); no
++# data flash write test region until a writable area is established (hardware-dm36.md 10)
++[flash.stub]
++id = 7
++hold_power = false
++progmem = 0x100000
++tested = false
++# Read-only page-pool scan; the physical page can move (hardware-dm36.md 10.1).
++calibration = { area = 0xC9000, page_id = 2 }
++
++[codec]
++tool = "hrc7000_codec"
++profile = "dm36-020"
++sources = ["a program flash read of the radio"]
++
++[frame]
++shape = "handheld-tall"
++body = "#22252a"
++accent = "#e0a526"
++lens = [24, 34]
++
++[hil]
++display = "240x320x4"
++features = ["HOSTLINK", "DEBUGLINK"]
++no_features = ["USB", "GPS"]
++flash_jedec = ["852018"]
++calibration = true
++# Battery scale measured on one handset (hardware-dm36.md 9.4).
++battery_mv = [5500, 8800]
+diff --git a/boards/dm36/config.mk b/boards/dm36/config.mk
+new file mode 100644
+index 0000000..67cbe90
+--- /dev/null
++++ b/boards/dm36/config.mk
+@@ -0,0 +1,18 @@
++# SPDX-License-Identifier: MIT
++# Copyright (c) 2026 The RadioFoundry Authors
++# USRP's 8 kHz 16-bit PCM (128 kbit/s plus headers) doesn't fit the 115200 baud host port, the radio's only IP link
++# (PPP, ppp.md 6): on the bench 81 of 180 frames of a call got out
++CONFIG_NET_USRP ?= n
++include boards/dm32/config.mk
++CONFIG_VIBRATE ?= n
++BOARD_NOT_WRITTEN += VIBRATE # the motor is held off at boot
++CONFIG_GPS ?= n
++BOARD_UNSUPPORTED += GPS # no GPS module in the photos or manual
++BOARD_UNSUPPORTED += GPS_SKY # no GPS receiver
++CONFIG_DMR_CONTROL_STATION ?= n
++BOARD_UNSUPPORTED += DMR_CONTROL_STATION # control station mode is the USB network adapter's; no USB data port
++BOARD_NOT_WRITTEN += NET_USRP # USRP needs 155 kbit/s (mu-law 91); the 115200 baud PPP link carried 72 kbit/s
++BOARD_UNSUPPORTED += NAND_STORAGE # 16 MiB SPI NOR data flash
++BOARD_UNSUPPORTED += SPEAKER_SELECT	# one speaker, in the radio
++BOARD_NOT_WRITTEN += VOX # the board has no microphone level hook
++BOARD_NOT_WRITTEN += AUDIO_PROBE # the board has no audio tap hook
+diff --git a/boards/dm36/freertos_board.h b/boards/dm36/freertos_board.h
+new file mode 100644
+index 0000000..f8a73d7
+--- /dev/null
++++ b/boards/dm36/freertos_board.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++#ifndef FREERTOS_BOARD_H
++#define FREERTOS_BOARD_H
++// The inherited 32.5 KiB less the 1536-byte GPS task (no GPS) and 2048 bytes once counted as a broadcast receive ring.
++// The broadcast receiver takes nothing from the heap: that 2 KiB ring is APRS's FM receive ring (fm_rx_audio.c), so
++// the spare is about 2.2 KiB at the most rather than the inherited 4.2 KiB; tasks.heap_min_free shows it on the radio
++#define configTOTAL_HEAP_SIZE (29 * 1024 + (CONFIG_GPS ? 1536 : 0))
++#endif
+diff --git a/boards/dm36/io_init.h b/boards/dm36/io_init.h
+new file mode 100644
+index 0000000..8cd6add
+--- /dev/null
++++ b/boards/dm36/io_init.h
+@@ -0,0 +1,24 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++#ifndef BOARD_IO_INIT_H
++#define BOARD_IO_INIT_H
++
++// hardware-dm36.md 4.1: latch output levels before applying the final directions.
++static void board_io_init(void)
++{
++	IO_DIPLEX1 = 0xFFEFFE07u;
++	hrc_pin_out(0x19, false);
++	hrc_pin_out(0x1A, false);
++	hrc_pin_out(0x1D, true);
++	hrc_pin_out(0x38, false);
++	hrc_pin_out(0x39, true);
++	hrc_pin_out(0x3D, true);
++	hrc_pin_out(0x52, false);
++	hrc_pin_in(0x25);
++	hrc_pin_in(0x29);
++	hrc_pin_in(0x36);
++	REG32(GPIOA_BASE + GPIO_DDR) = 0x270604E0u;
++	REG32(GPIOB_BASE + GPIO_DDR) = 0x23A1D11Fu;	// keep the module enable and keypad backlight driven low
++	REG32(GPIOC_BASE + GPIO_DDR) = 0x00047FC4u;
++}
++#endif
+diff --git a/boards/dm36/memory.ld b/boards/dm36/memory.ld
+new file mode 100644
+index 0000000..e87932b
+--- /dev/null
++++ b/boards/dm36/memory.ld
+@@ -0,0 +1,23 @@
++/* SPDX-License-Identifier: MIT */
++/* Copyright (c) 2026 The RadioFoundry Authors */
++/* APP_BASE is 0x0300C000; the 48 KiB stock bootloader stays outside FLASH.
++ * Codec windows (hardware-dm36.md 2.1): the tables are copied to their stock address, 0x18000EFC..0x18003E74
++ * (NRFB.01.020) or 0x18000F8C..0x18003F04 (NRFB.01.026), so the table window reaches the later end; the code runs in
++ * the inherited run window. */
++__codec_slot = 0x030E8000;
++__codec_slot_end = 0x03100000;
++__codec_run_lo = 0x00043A00;
++__codec_run_hi = 0x00058000;
++__codec_tab_lo = 0x18000E48;
++__codec_tab_hi = 0x18003F04;
++
++MEMORY
++{
++	FLASH  (rx)  : ORIGIN = __app_start, LENGTH = __codec_slot - __app_start
++	RAM    (rwx) : ORIGIN = 0x00010000, LENGTH = __codec_run_lo - 0x00010000	/* up to the codec window */
++}
++
++/* Keep cold state in main RAM until the modem SRAM is checked. */
++REGION_ALIAS("MODEM_BSS", RAM);
++
++INCLUDE common.ld
+diff --git a/boards/dm36/pins.h b/boards/dm36/pins.h
+new file mode 100644
+index 0000000..6082449
+--- /dev/null
++++ b/boards/dm36/pins.h
+@@ -0,0 +1,68 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++// Shared assignments: docs/spec/hardware-dm36.md 4. Unresolved nets stay unused.
++#ifndef DM36_PINS_H
++#define DM36_PINS_H
++#include "../dm32/pins.h"
++
++// The keypad on the shared matrix (hardware-dm36.md 5.2): [row 0x47..0x4B][column 0x31..0x34]; no Left/Right keys,
++// no keys on the fifth row
++#define BOARD_KEY_MAP { \
++	KEY_STAR, KEY_3, KEY_2, KEY_1, \
++	KEY_0, KEY_6, KEY_5, KEY_4, \
++	KEY_HASH, KEY_9, KEY_8, KEY_7, \
++	KEY_GREEN, KEY_UP, KEY_DOWN, KEY_RED, \
++	KEYMATRIX_NONE, KEYMATRIX_NONE, KEYMATRIX_NONE, KEYMATRIX_NONE, \
++}
++
++// The side keys on their own inputs, low when pressed (hardware-dm36.md 5.2): SK1 is the boot key on 0x29; SK2 the
++// other direct input, 0x25 (0x28 is the keypad backlight). io_init.h makes both inputs
++#define PIN_SK1                  0x29u
++#define PIN_SK2                  0x25u
++
++// On the DM-36, PTB15 is high during a tone and low for direct FM receive (hardware-dm36.md 9.1).
++// PTB14 follows the mode: low for FM, high for DMR. A key beep played loud static on the handset speaker
++// unless the FD6818 output was muted before the tone and kept muted until the squelch opened.
++#undef SPK_SOURCE_FD6818
++#define SPK_SOURCE_FD6818        0
++#define BOARD_PATH_PIN_BY_MODE   1
++#define BOARD_AFSK_AMP_PER_LEVEL 55u // retain the DM-36 level with its mode-selected microphone path
++#define BOARD_FM_AF_GATED        1
++
++// DMR key-up: the PA comes up from its own drive without a boost, from one drive write (hardware-dm36.md 8.3).
++// At the lowest UHF power setting the SDR measured 0.4 dB overshoot, up 0.86 ms before the first symbol, where the
++// shared boost gave 7.9 dB. VHF not measured yet
++#define BOARD_KEYUP_VHF          1, 900
++#define BOARD_KEYUP_UHF          1, 900
++// The five power levels: steps of the calibration's nine. Not set with a wattmeter (hardware-dm36.md 8), so the PA
++// keys up and down at once, without the levels in watts and the ramps of power_levels.h
++#define BOARD_POWER_CAL_STEPS    { 0, 1, 4, 6, 8 }
++
++// Set-up B with the DM-36's DMR level into the HR_C7000 (0x48 = B2F8) and its air band entry
++// (drivers/rf/fd6818/fd6818_setup_b.c)
++#define BOARD_FD6818_VARIANT_B   fd6818_variant_b_dmr_b2f8
++
++// shortcut: this handset's K = 774 gives 103 raw per volt; read factory K when another handset needs a different scale.
++#undef BAT_RAW_PER_10V
++#define BAT_RAW_PER_10V          1030u
++
++// The volume/power knob on ADC0 (hardware-dm36.md 9.5): its raw reading at 0, 1/8, ... 8/8 of the travel, from a
++// two-slope (audio) taper fitted by least squares to 18 even sweeps of the DM-36 potentiometer: the knee at
++// 51.8 % of travel and raw 118, the top 676. The top point is a little under it so the end always reads 100 %
++#define KNOB_CURVE { 0, 29, 57, 86, 114, 243, 387, 532, 672 }
++
++#undef PIN_GPS_RXD
++#undef PIN_GPS_POWER
++#undef GPS_POWER_ON_LEVEL
++// The broadcast receiver on the inherited PIN_BCAST_SDA / PIN_BCAST_SCL (0x19 / 0x1A), its enable on PTA29, low = on
++// (hardware-dm36.md 4, 9.6)
++#define PIN_BCAST_EN             0x1Du
++#define BCAST_EN_ON_LEVEL        false
++#define PIN_BT_ENABLE           0x30 // high enabled; held low at boot
++
++// Board hooks keep the shared implementation independent of radio identity.
++#define BOARD_IO_HEADER "io_init.h"
++#define BOARD_VOLUME_HEADER "volume.h"
++// The control nets have known initial states, but their electrical functions remain unverified.
++// Battery ADC2/scaling, JTAG and RTC wiring remain unverified (sections 1 and 9.3).
++#endif
+diff --git a/boards/dm36/volume.h b/boards/dm36/volume.h
+new file mode 100644
+index 0000000..c1e503a
+--- /dev/null
++++ b/boards/dm36/volume.h
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: MIT
++// Copyright (c) 2026 The RadioFoundry Authors
++#ifndef BOARD_VOLUME_H
++#define BOARD_VOLUME_H
++#include "radio/radio.h"	// RADIO_VOLUME_MAX
++
++// The speaker uses fine gain at DAC 1 for quiet low steps. APRS keeps the DAC curve its decoder was tuned on.
++static uint16_t board_volume_fm(unsigned step, bool aprs)
++{
++	unsigned s = step > RADIO_VOLUME_MAX ? RADIO_VOLUME_MAX : step;
++	unsigned index = s == 0 ? 0 : s - 1u;	// the amplifier gate mutes step 0
++	if (aprs) {
++		return (uint16_t)(0xB281u + index * 14u / (RADIO_VOLUME_MAX - 1u));
++	}
++	// Hold the DAC at 1 and advance the measured AF fine gain (bits 9:4) from 3 to 63.
++	return (uint16_t)(0xB001u | ((3u + 4u * index) << 4));
++}
++#endif
+diff --git a/drivers/input/sharedptt/shared_ptt.c b/drivers/input/sharedptt/shared_ptt.c
+index b6cff0c..23c9205 100644
+--- a/drivers/input/sharedptt/shared_ptt.c
++++ b/drivers/input/sharedptt/shared_ptt.c
+@@ -25,7 +25,9 @@ bool shared_ptt_pressed(shared_ptt_t *s, bool pin_low, const shared_ptt_line_t *
+ 	bool data = line->rx_seen && (uint32_t)(now_ms - line->rx_ms) < SHARED_PTT_QUIET_MS;
+ 	if (data || (line->keyed && s->state != SHARED_PTT_PRESSED)) {
+ 		s->ignored++;	// serial data, or the radio's own transmission on the line
+-		s->state = SHARED_PTT_UP;
++		// A held press ended while keyed is the radio's own RF on the line, not a let-go key: released until it reads
++		// high, as after noise (no re-press into its own RF, and the radio's answer to the garbage isn't the latch)
++		s->state = (line->keyed && s->state == SHARED_PTT_PRESSED) ? SHARED_PTT_NOISE : SHARED_PTT_UP;
+ 		if (data) {
+ 			s->stuck_timing = false;	// good bytes arrive: the line isn't clamped
+ 		}
+diff --git a/drivers/input/sharedptt/shared_ptt.h b/drivers/input/sharedptt/shared_ptt.h
+index 8981228..044b5c2 100644
+--- a/drivers/input/sharedptt/shared_ptt.h
++++ b/drivers/input/sharedptt/shared_ptt.h
+@@ -13,7 +13,9 @@
+ // the radio transmitting: a latch that held a radio keyed for a minute with nothing touched. So, while the radio
+ // transmits, no new press starts on the line (one held when it keyed stays held). And a held press ends, keyed or
+ // not, at a good byte or at a flagged character after its own break and bounce: a finger on the key grounds the line,
+-// and a grounded line receives nothing more, so a character means the key is up and the line is picking up noise or
++// and a grounded line receives nothing. A good byte that ends a held press while the radio transmits is the radio's
++// own RF as well. The press then counts as released until the pin reads high, so the radio neither keys again into its
++// own RF nor reads the line as latched. A character therefore means the key is up and the line is picking up noise or
+ // data. After noise the pin counts as released until it reads high.
+ // RF that holds a released line steadily low, with no character, still reads as held: the TX time-out ends that.
+ //
+diff --git a/drivers/rf/fd6818/fd6818.c b/drivers/rf/fd6818/fd6818.c
+index 7829c8d..ae050e5 100644
+--- a/drivers/rf/fd6818/fd6818.c
++++ b/drivers/rf/fd6818/fd6818.c
+@@ -369,7 +369,6 @@ bool fd6818_rx_tone_ok(fd6818_t *dev, fd6818_tone_t type)
+ 	return type == FD6818_TONE_NONE || fd6818_tone_found(fd6818_read(dev, FD6818_REG_CSS_STATUS), type);
+ }
+ 
+-#if CONFIG_AM_RX
+ static bool last_in(const regval_t *t, uint16_t n, uint8_t reg, uint16_t *val)
+ {
+ 	for (uint16_t i = n; i > 0; i--) {
+@@ -381,6 +380,15 @@ static bool last_in(const regval_t *t, uint16_t n, uint8_t reg, uint16_t *val)
+ 	return false;
+ }
+ 
++// Unmuting selects FM on the output while retaining the other fields from FM entry.
++static uint16_t fm_af_on(const fd6818_t *dev)
++{
++	uint16_t word = FD6818_AF_FM;
++	last_in(dev->variant->fm, dev->variant->fm_n, FD6818_REG_AF, &word);
++	return (uint16_t)((word & ~FD6818_AF_TYPE) | (FD6818_AF_FM & FD6818_AF_TYPE));
++}
++
++#if CONFIG_AM_RX
+ // What FM receive has in reg: the FM table's last write, else post-init's, else init's
+ static bool fm_value(const fd6818_variant_t *v, uint8_t reg, uint16_t *val)
+ {
+@@ -409,16 +417,22 @@ void fd6818_set_am(fd6818_t *dev, bool am)
+ 			}
+ 			dev->am_noise_off = fd6818_am_noise_offset(r4f);
+ 		}
+-		fd6818_write(dev, FD6818_REG_AF, FD6818_AF_AM);
+-		if (dev->variant->am_af_gain != 0u) {
+-			fd6818_write(dev, FD6818_REG_VOLUME, dev->variant->am_af_gain);
++		static const regval_t am_default[] = {
++			{ FD6818_REG_AF, FD6818_AF_AM }, { FD6818_REG_GAIN, FD6818_GAIN_AM_FULL }, { FD6818_REG_AM_4A, FD6818_AM_4A },
++		};
++		const fd6818_variant_t *v = dev->variant;
++		if (v->am != NULL) {
++			write_table(dev, v->am, v->am_n);
++		} else {
++			write_table(dev, am_default, TBL_N(am_default));
++		}
++		if (v->am_af_gain != 0u) {
++			fd6818_write(dev, FD6818_REG_VOLUME, v->am_af_gain);
+ 		}
+-		fd6818_write(dev, FD6818_REG_GAIN, FD6818_GAIN_AM_FULL);
+-		fd6818_write(dev, FD6818_REG_AM_4A, FD6818_AM_4A);
+-		fd6818_agc_reset(&dev->agc);
++		fd6818_agc_reset(&dev->agc);	// the tables leave 0x13 at full gain, the top of the loop's table
+ 	} else if (dev->am) {
+ 		fd6818_write(dev, FD6818_REG_GAIN, dev->r13);
+-		fd6818_write(dev, FD6818_REG_AF, FD6818_AF_FM);
++		fd6818_write(dev, FD6818_REG_AF, fm_af_on(dev));
+ 		if (dev->variant->am_af_gain != 0u) {
+ 			fd6818_write(dev, FD6818_REG_VOLUME, dev->r48);
+ 		}
+@@ -508,6 +522,12 @@ uint8_t fd6818_agc_atten_db(const fd6818_agc_t *a)
+ }
+ #endif	// CONFIG_AM_RX
+ 
++void fd6818_af_mute(fd6818_t *dev, bool mute)
++{
++	uint16_t on = fd6818_am_on(dev) ? FD6818_AF_AM : fm_af_on(dev);
++	fd6818_write(dev, FD6818_REG_AF, mute ? (uint16_t)(on & ~FD6818_AF_TYPE) : on);
++}
++
+ void fd6818_rx_sleep(fd6818_t *dev, bool sleep, fd6818_mode_t mode)
+ {
+ 	const fd6818_variant_t *v = dev->variant;
+diff --git a/drivers/rf/fd6818/fd6818.h b/drivers/rf/fd6818/fd6818.h
+index 794ec0b..80f301c 100644
+--- a/drivers/rf/fd6818/fd6818.h
++++ b/drivers/rf/fd6818/fd6818.h
+@@ -51,6 +51,11 @@ typedef struct {
+ 	// AM audio gain in 0x48 where the board's own AM set-up documents it; 0 keeps the variant's FM word
+ 	uint16_t am_af_gain;
+ 	uint16_t r40_tx;		// FM TX reg 0x40 base for the factory calibration byte
++	// fd6818_set_am's entry writes in order (0x47, 0x13, 0x4A at their AM words); NULL = the default's order. A board
++	// whose set-up B has no table has no AM worked out there
++	const fd6818_regval_t *am;
++	uint16_t am_n;
++	uint16_t r40_tx;			// FM transmit 0x40: this plus the band's calibration byte (fd6818_fm_tx_cal)
+ } fd6818_variant_t;
+ 
+ extern const fd6818_variant_t fd6818_variant_default;
+@@ -58,6 +63,8 @@ extern const fd6818_variant_t fd6818_variant_default;
+ // receive words
+ extern const fd6818_variant_t fd6818_variant_b;
+ extern const fd6818_variant_t fd6818_variant_b_dmr6943;
++// Set-up B with DMR 0x48 = B2F8 (a lower AF level) and the air band entry of the radio that needs it (fd6818_setup_b.c)
++extern const fd6818_variant_t fd6818_variant_b_dmr_b2f8;
+ 
+ // The AM receiver's gain loop (fd6818_am_status): an index into the 0x13 gain table, the hold before the gain goes up
+ // again, and the last 0x67 reading
+@@ -90,7 +97,8 @@ typedef struct {
+ #define FD6818_CSS_PLL_LOCK	0x0200u
+ #define FD6818_REG_BAND_A	0x1A
+ #define FD6818_REG_STATE	0x30
+-#define FD6818_REG_GAIN		0x13	// receiver gain: FM and DMR the variant's word; in AM the gain loop's table (fd6818_am_status)
++// Receiver gain: the variant sets it in FM and DMR; in AM the gain loop uses its table (fd6818_am_status).
++#define FD6818_REG_GAIN		0x13
+ #define FD6818_REG_POWER	0x37	// block enables: 0x1F0F receive, 0x1D11 / 0x1D00 receiver asleep (FM / DMR)
+ #define FD6818_REG_FREQ_LO	0x38	// 10 Hz units, low 16 bits
+ #define FD6818_REG_FREQ_HI	0x39
+@@ -127,6 +135,7 @@ typedef struct {
+ #define FD6818_AF_AM		0x6740u
+ // Stock's default AM AF gain. AM previously retained FM's 0xBBBF instead of completing the stock AM audio set-up
+ #define FD6818_AF_GAIN_AM	0x31EDu
++#define FD6818_AF_TYPE		0x0F00u	// bits 11:8; 0 = no demodulator on the output (muted)
+ // The rest of the radio's own AM set-up (hardware-dm32.md 8.7): 0x13 at full gain (the top of the gain loop's table)
+ // and 0x4A
+ #define FD6818_GAIN_AM_FULL	0x03FFu
+@@ -158,8 +167,8 @@ typedef struct {
+ // bands), the nearest point's value outside them; 0 with no table
+ int8_t fd6818_rssi_cal_db(const fd6818_rssi_cal_t *t, uint8_t n, uint32_t hz);
+ // Noise for the core's squelch (hal_radio_t status, larger = more noise): reg 0x65 bits 7:0 plus an offset. Without a
+-// signal the raw value reads 43-63 (UHF 43-51 on most channels, VHF and 420 MHz 57-63), and a strong carrier reads 8 (on
+-// the SDR bench). The core's levels open below 64 (loosest) down to 40 (tightest), so the raw floor
++// signal the raw value reads 43-63 (UHF 43-51 on most channels, VHF and 420 MHz 57-63), and a strong carrier reads 8
++// (on the SDR bench). The core's levels open below 64 (loosest) down to 40 (tightest), so the raw floor
+ // sits inside that range and every level opens on noise. The offset lifts the floor above 64 and keeps a strong
+ // carrier at 33
+ #define FD6818_NOISE_OFFSET	25u
+@@ -226,6 +235,9 @@ void fd6818_set_am(fd6818_t *dev, bool am);
+ // nothing and returns false
+ bool fd6818_am_status(fd6818_t *dev, uint16_t r65, uint16_t r67, int16_t *rssi_dbm, uint8_t *noise);
+ #endif
++// FM receive's AF output off (bits 11:8 cleared) or back on (FD6818_AF_FM, or FD6818_AF_AM in AM), for a board that
++// keeps it muted while the speaker isn't playing receive audio. Not for DMR, whose tables write their own 0x47
++void fd6818_af_mute(fd6818_t *dev, bool mute);
+ static inline bool fd6818_am_on(const fd6818_t *dev)
+ {
+ #if CONFIG_AM_RX
+@@ -242,7 +254,7 @@ static inline bool fd6818_am_on(const fd6818_t *dev)
+ // 1 to 9 dB above it takes the gain down one entry; 10 dB or more takes it down at once by the excess less 8 dB. A
+ // reading 6 dB or more below it raises the gain one entry per reading once FD6818_AGC_HOLD readings have passed since
+ // the last cut or the last reading 6 dB under or above. A steady station settles 0-7 dB under the target (0x67
+-// 129-143); without the one-entry cut it sat 3-8 dB over, where the AM demodulator is overdriven (hardware-dm32.md 8.7).
++// 129-143); without the one-entry cut it sat 3-8 dB over, overdriving the AM demodulator (hardware-dm32.md 8.7).
+ // An empty channel reads up to about 8 dB over the target at full gain, so noise takes a few dB off; the squelch
+ // doesn't use 0x67 (fd6818_am_noise)
+ #define FD6818_AGC_TARGET	142u
+diff --git a/drivers/rf/fd6818/fd6818_setup_b.c b/drivers/rf/fd6818/fd6818_setup_b.c
+index 0e91c72..f752ff1 100644
+--- a/drivers/rf/fd6818/fd6818_setup_b.c
++++ b/drivers/rf/fd6818/fd6818_setup_b.c
+@@ -24,12 +24,16 @@ static const fd6818_regval_t init_table[] = {
+ 	{ 0x21, 0x06D8 }, { 0x24, 0x8C7E },
+ };
+ 
+-// Analog FM, then the 0x2B mode word. 0x48 is its power-on value again, since the DMR set changes it. 0x47 = 0x0140
+-// puts the demodulated audio on the chip's output (checked on the radio: the 0x6042 the radio's FM sequence writes left
+-// the speaker silent on a strong station)
+-static const fd6818_regval_t fm_table[] = {
+-	{ 0x30, 0x0000 }, { 0x32, 0x0244 }, { 0x47, 0x0140 }, { 0x48, 0xB386 }, { 0x7E, 0x302E }, { 0x2B, 0xC000 },
+-};
++// 0x73 bit 4 turns the chip's AFC off (hardware-dm1801pro.md 5.7); the power-on word above has it on
++#define AFC_ON		0x6681u
++#define AFC_OFF		0x6691u
++
++// The gated FM output begins muted. The other set-ups enter FM with the output open. The gated table is the partner of
++// the DMR table that turns the AFC off, so it turns it back on
++#define FM_WORDS(af) \
++	{ 0x30, 0x0000 }, { 0x32, 0x0244 }, { 0x47, (af) }, { 0x48, 0xB386 }, { 0x7E, 0x302E }, { 0x2B, 0xC000 }
++static const fd6818_regval_t fm_table[] = { FM_WORDS(FD6818_AF_FM) };
++static const fd6818_regval_t fm_gated[] = { FM_WORDS(0x6042), { 0x73, AFC_ON } };
+ 
+ // 5.3: DMR is these five registers (0x28 is its power-on value, written again), then 0x3F = 0: the radio writes it
+ // in every DMR receive set-up and at every burst end (5.4), so in DMR it never has the power-on 07FE
+@@ -51,6 +55,19 @@ static const fd6818_regval_t dmr_table_6943[] = {
+ 	{ 0x47, 0x6943 }, { 0x48, 0xB2FF }, { 0x7E, 0xB03F }, { 0x2B, 0x0700 }, { 0x28, 0x0A40 }, { 0x3F, 0x0000 },
+ };
+ 
++// 0x48 = B2F8: a lower DMR level into the HR_C7000, for a board where B2FD (the table above) overdrives its AF input. On
++// such a board (its hardware page) B2FD decoded about 70% of the voice bursts and no header; B2F6-B2F8 decoded every
++// burst and the headers (B2F9 every burst, headers on some calls); B2F5 and below lost sync. B2F8 keeps two steps from
++// that edge. The AFC is off: with no signal it rests at one of its limits, and the gaps of a burst-mode call pull it
++// back there. Resting at one limit that board decoded such calls, at the other it lost their openings and voice frames
++// at every offset, and which limit changed through a day on the bench. Off, a burst-mode call decodes the same every
++// time (within about 500 Hz of the receiver's center) and a continuous carrier as well as with the AFC on (its
++// hardware page has the counts)
++static const fd6818_regval_t dmr_table_b2f8[] = {
++	{ 0x47, 0x6943 }, { 0x48, 0xB2F8 }, { 0x7E, 0xB03F }, { 0x2B, 0x0700 }, { 0x28, 0x0A40 }, { 0x3F, 0x0000 },
++	{ 0x73, AFC_OFF },
++};
++
+ // 5.4: 0x37 first, the other HR_C7000 boards' 0x30 steps with a 0x0200 between idle and the final word
+ static const fd6818_regval_t rx_seq[] = { { 0x37, 0x9D1F }, { 0x30, 0x0200 }, { 0x30, 0xBFF1 } };
+ static const fd6818_regval_t tx_seq[] = { { 0x37, 0x9D1F }, { 0x52, 0x028F }, { 0x30, 0x0200 }, { 0x30, 0xC1FE } };
+@@ -61,6 +78,13 @@ static const fd6818_regval_t tx_seq[] = { { 0x37, 0x9D1F }, { 0x52, 0x028F }, {
+ static const fd6818_regval_t burst_rx[] = { { 0x30, 0xBFF1 } };
+ static const fd6818_regval_t burst_tx[] = { { 0x52, 0x028F }, { 0x30, 0xC1FE } };
+ 
++// Air band entry for this set-up with B2F8 (the radio's hardware page, 108-136 MHz
++// receive): after 0x43 = 0x0048 (the caller's FD6818_BW_AM), the same three AM words as the default's, 0x4A before 0x13.
++// No 0x48 write
++static const fd6818_regval_t am_b2f8[] = {
++	{ FD6818_REG_AF, FD6818_AF_AM }, { FD6818_REG_AM_4A, FD6818_AM_4A }, { FD6818_REG_GAIN, FD6818_GAIN_AM_FULL },
++};
++
+ // 5.2: no 0x1A word. 0x40 is 0x3480 plus a calibration byte: the power-on 0x70 here, the band's byte in FM transmit
+ // (r40_tx, fd6818_fm_tx_cal)
+ static bool band_words(uint32_t freq_10hz, uint16_t *r1a, uint16_t *r40)
+@@ -71,9 +95,9 @@ static bool band_words(uint32_t freq_10hz, uint16_t *r1a, uint16_t *r40)
+ 	return true;
+ }
+ 
+-#define SETUP_B(dmr_tbl) \
++#define SETUP_B(fm_tbl, dmr_tbl) \
+ 	.init = init_table, .init_n = TBL_N(init_table), \
+-	.fm = fm_table, .fm_n = TBL_N(fm_table), \
++	.fm = fm_tbl, .fm_n = TBL_N(fm_tbl), \
+ 	.dmr = dmr_tbl, .dmr_n = TBL_N(dmr_tbl), \
+ 	.rx = rx_seq, .rx_n = TBL_N(rx_seq), \
+ 	.tx = tx_seq, .tx_n = TBL_N(tx_seq), \
+@@ -86,5 +110,8 @@ static bool band_words(uint32_t freq_10hz, uint16_t *r1a, uint16_t *r40)
+ 	.band_words = band_words, \
+ 	.r40_tx = 0x3480u
+ 
+-const fd6818_variant_t fd6818_variant_b = { SETUP_B(dmr_table) };
+-const fd6818_variant_t fd6818_variant_b_dmr6943 = { SETUP_B(dmr_table_6943) };
++const fd6818_variant_t fd6818_variant_b = { SETUP_B(fm_table, dmr_table) };
++const fd6818_variant_t fd6818_variant_b_dmr6943 = { SETUP_B(fm_table, dmr_table_6943) };
++const fd6818_variant_t fd6818_variant_b_dmr_b2f8 = {
++	SETUP_B(fm_gated, dmr_table_b2f8), .am = am_b2f8, .am_n = TBL_N(am_b2f8)
++};
+diff --git a/tools/boards.py b/tools/boards.py
+index f354105..56799c8 100644
+--- a/tools/boards.py
++++ b/tools/boards.py
+@@ -926,14 +926,14 @@ def load(root=ROOT, only=None):
+         if plat is None:
+             raise RegistryError("boards/%s: PLATFORM %r has no platform/<p>/platform.toml" % (bid, mk.get("PLATFORM")))
+         srcs = [bdir] + shared_board_dirs(root, bid, mk)
+-        out[bid] = Board(data, plat, mk, _layout(root, bid, mk), board_t_names(srcs),
++        out[bid] = Board(data, plat, mk, _layout(root, bid, mk), board_t_names(bdir) or board_t_names(srcs),
+                          pin_defines(os.path.join(bdir, "pins.h")),
+                          # config/features.mk lists the switches a build rules out for every board (FONT_BIG on a
+                          # narrow panel); the platform's config.mk adds its own (no USB on a platform without it);
+                          # the board's reason wins for a switch both list
+                          {**unsupported_reasons(os.path.join(root, "config", "features.mk")),
+                           **unsupported_reasons(os.path.join(root, "platform", plat.id, "config.mk")),
+-                          **unsupported_reasons(os.path.join(bdir, "config.mk"))}, flash_map(srcs))
++                          **unsupported_reasons(os.path.join(bdir, "config.mk"))}, flash_map(bdir) or flash_map(srcs))
+         out[bid].write_floor = write_floor(srcs)
+         out[bid].volts = source_volts(srcs)
+         out[bid].nand_geo = nand_geometry(srcs) if out[bid].nand else None
+diff --git a/tools/gen_webctl_assets.py b/tools/gen_webctl_assets.py
+index a252fe8..f31c0e7 100644
+--- a/tools/gen_webctl_assets.py
++++ b/tools/gen_webctl_assets.py
+@@ -49,6 +49,8 @@ def key_header(board):
+             mk = f.read().replace("\\\n", " ")
+         for m in re.finditer(r"(?m)^\s*BOARD_DIRS\s*[:+]?=(.*)$", mk):
+             dirs += [d.strip("/") for d in m.group(1).split() if re.fullmatch(r"boards/[\w-]+/?", d)]
++        # a board built on another board's sources (include boards/<other>/board.mk) shares its headers
++        dirs += re.findall(r"(?m)^\s*include\s+(boards/[\w-]+)/board\.mk\s*$", mk)
+     except OSError:
+         pass
+     for d in dirs:
+diff --git a/tools/hrc7000_codec.py b/tools/hrc7000_codec.py
+index 279a525..66c4e0e 100755
+--- a/tools/hrc7000_codec.py
++++ b/tools/hrc7000_codec.py
+@@ -172,6 +172,28 @@ PROFILES = {
+         "tables_sha256": "10684c33e3cc8238376e455fd96b1c15a863a864420dbbaa4589803c4eb0b0e1",
+         "entries": ENTRIES_049,
+     },
++    # DM-36 DM36.NRFB.01.020, known from a program flash read (hardware-dm36.md 2.1): the 049 codec code with the table
++    # pointers 0x54 above the 049 build's; the tables are the 049 ones and end at 0x18003E74
++    "fcf8d88bf29aab8f6b5404ae47ca75738eaa91483f218c40402054616f8fd834": {
++        "name": "DM-36 program flash (DM36.NRFB.01.020)", "board": "dm36", "kind": "progmem", "tag": 20,
++        "size": 0x100000,
++        "code": (0x030C55A0, 0x14600, 0x00016CDC),
++        "tables": (0x03070D9C, 0x2F78, 0x18000EFC),
++        "code_sha256": "fcf8d88bf29aab8f6b5404ae47ca75738eaa91483f218c40402054616f8fd834",
++        "tables_sha256": "10684c33e3cc8238376e455fd96b1c15a863a864420dbbaa4589803c4eb0b0e1",
++        "entries": ENTRIES_049,
++    },
++    # DM-36 DM36.NRFB.01.026, the same code length and entry points as 020; the table pointers sit 0x90 above 020's and
++    # the tables end at 0x18003F04
++    "63671d3c1176ecbdffd2af3e0120248f019f6e6d04e01edea27ab140f4136e4e": {
++        "name": "DM-36 program flash (DM36.NRFB.01.026)", "board": "dm36", "kind": "progmem", "tag": 26,
++        "size": 0x100000,
++        "code": (0x030CA79C, 0x14600, 0x00016CDC),
++        "tables": (0x030750AC, 0x2F78, 0x18000F8C),
++        "code_sha256": "63671d3c1176ecbdffd2af3e0120248f019f6e6d04e01edea27ab140f4136e4e",
++        "tables_sha256": "10684c33e3cc8238376e455fd96b1c15a863a864420dbbaa4589803c4eb0b0e1",
++        "entries": ENTRIES_049,
++    },
+     # A whole program flash dump (1 MB from 0x03000000, e.g. stub/stubtool.py --progmem) holds the radio's own data
+     # besides the firmware, so it's known by the SHA-256 of the code window (the key) and of the table window
+     # (docs/spec/codec-dm1801pro.md 1)
+diff --git a/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-020.json b/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-020.json
+new file mode 100644
+index 0000000..c125a80
+--- /dev/null
++++ b/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-020.json
+@@ -0,0 +1,420 @@
++{
++ "format": "rfoundry-codec-map/1",
++ "profile": "dm36-nrfb-020",
++ "board": "dm36",
++ "isa": "csky",
++ "stock": {
++  "name": "DM-36 program flash read",
++  "version": "DM36.NRFB.01.020",
++  "sha256": null
++ },
++ "code": {
++  "flash": "0x30C55A0",
++  "len": 83456,
++  "run": "0x16CDC",
++  "sha256": "fcf8d88bf29aab8f6b5404ae47ca75738eaa91483f218c40402054616f8fd834",
++  "reachable_len": 83456,
++  "move_alignment": 4
++ },
++ "entries": {
++  "decode": "0x0",
++  "encode": "0x260",
++  "dec_init": "0xB4",
++  "dec_set": "0x84",
++  "enc_init": "0x314",
++  "enc_set": "0x2E4",
++  "fec_init": "0x1BF8"
++ },
++ "self_refs": [
++  {
++   "kind": "word",
++   "off": "0x1AD4",
++   "value": "0x19540"
++  },
++  {
++   "kind": "word",
++   "off": "0x1AD8",
++   "value": "0x22754"
++  },
++  {
++   "kind": "word",
++   "off": "0x2E8C",
++   "value": "0x26CAC"
++  }
++ ],
++ "table_refs": [
++  {
++   "kind": "word",
++   "off": "0x25C",
++   "target": "0x180010FC"
++  },
++  {
++   "kind": "word",
++   "off": "0xDFC",
++   "target": "0x18001460"
++  },
++  {
++   "kind": "word",
++   "off": "0xE00",
++   "target": "0x18001470"
++  },
++  {
++   "kind": "word",
++   "off": "0xE04",
++   "target": "0x18001438"
++  },
++  {
++   "kind": "word",
++   "off": "0xE08",
++   "target": "0x18001458"
++  },
++  {
++   "kind": "word",
++   "off": "0xE0C",
++   "target": "0x18001468"
++  },
++  {
++   "kind": "word",
++   "off": "0xE10",
++   "target": "0x18001480"
++  },
++  {
++   "kind": "word",
++   "off": "0xE14",
++   "target": "0x18001490"
++  },
++  {
++   "kind": "word",
++   "off": "0xE18",
++   "target": "0x18001478"
++  },
++  {
++   "kind": "word",
++   "off": "0xE1C",
++   "target": "0x18001488"
++  },
++  {
++   "kind": "word",
++   "off": "0x1244",
++   "target": "0x18001498"
++  },
++  {
++   "kind": "word",
++   "off": "0x1D4C",
++   "target": "0x18000EFC"
++  },
++  {
++   "kind": "word",
++   "off": "0x235C",
++   "target": "0x18001684"
++  },
++  {
++   "kind": "word",
++   "off": "0x23E0",
++   "target": "0x18001654"
++  },
++  {
++   "kind": "word",
++   "off": "0x24E0",
++   "target": "0x18001654"
++  },
++  {
++   "kind": "word",
++   "off": "0x25A0",
++   "target": "0x18001660"
++  },
++  {
++   "kind": "word",
++   "off": "0x2684",
++   "target": "0x18001660"
++  },
++  {
++   "kind": "word",
++   "off": "0x2700",
++   "target": "0x1800166C"
++  },
++  {
++   "kind": "word",
++   "off": "0x279C",
++   "target": "0x1800166C"
++  },
++  {
++   "kind": "word",
++   "off": "0x37E8",
++   "target": "0x18003370"
++  },
++  {
++   "kind": "word",
++   "off": "0x38DC",
++   "target": "0x180011C4"
++  },
++  {
++   "kind": "word",
++   "off": "0x3B1C",
++   "target": "0x18003328"
++  },
++  {
++   "kind": "word",
++   "off": "0x3B20",
++   "target": "0x18003400"
++  },
++  {
++   "kind": "word",
++   "off": "0x46E0",
++   "target": "0x180035D8"
++  },
++  {
++   "kind": "word",
++   "off": "0x4A90",
++   "target": "0x180035D8"
++  },
++  {
++   "kind": "word",
++   "off": "0x6A20",
++   "target": "0x18001684"
++  },
++  {
++   "kind": "word",
++   "off": "0x9500",
++   "target": "0x18001428"
++  },
++  {
++   "kind": "word",
++   "off": "0x97E8",
++   "target": "0x18001428"
++  },
++  {
++   "kind": "word",
++   "off": "0x9E58",
++   "target": "0x18001418"
++  },
++  {
++   "kind": "word",
++   "off": "0x9E5C",
++   "target": "0x180014D6"
++  },
++  {
++   "kind": "word",
++   "off": "0x9E60",
++   "target": "0x18001510"
++  },
++  {
++   "kind": "word",
++   "off": "0xA180",
++   "target": "0x18000FFC"
++  },
++  {
++   "kind": "word",
++   "off": "0xA184",
++   "target": "0x18001418"
++  },
++  {
++   "kind": "word",
++   "off": "0xAFE8",
++   "target": "0x18003588"
++  },
++  {
++   "kind": "word",
++   "off": "0xAFEC",
++   "target": "0x18001420"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7A0",
++   "target": "0x18002084"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7A4",
++   "target": "0x180020E4"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7A8",
++   "target": "0x18002CE4"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7AC",
++   "target": "0x180030E4"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7B0",
++   "target": "0x180031E4"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7B4",
++   "target": "0x18003264"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7B8",
++   "target": "0x180032E4"
++  },
++  {
++   "kind": "word",
++   "off": "0xBE94",
++   "target": "0x18003894"
++  },
++  {
++   "kind": "word",
++   "off": "0xBE98",
++   "target": "0x18001684"
++  },
++  {
++   "kind": "word",
++   "off": "0xC114",
++   "target": "0x1800367C"
++  },
++  {
++   "kind": "word",
++   "off": "0xC9BC",
++   "target": "0x1800367C"
++  },
++  {
++   "kind": "word",
++   "off": "0xD3CC",
++   "target": "0x180014A8"
++  },
++  {
++   "kind": "word",
++   "off": "0xDC44",
++   "target": "0x180014A8"
++  },
++  {
++   "kind": "word",
++   "off": "0xE07C",
++   "target": "0x1800166C"
++  },
++  {
++   "kind": "word",
++   "off": "0xE3A8",
++   "target": "0x180014C8"
++  },
++  {
++   "kind": "word",
++   "off": "0xE3AC",
++   "target": "0x180014CC"
++  },
++  {
++   "kind": "word",
++   "off": "0xE480",
++   "target": "0x18001A84"
++  },
++  {
++   "kind": "word",
++   "off": "0xE544",
++   "target": "0x18001A84"
++  },
++  {
++   "kind": "word",
++   "off": "0xE6FC",
++   "target": "0x18001568"
++  },
++  {
++   "kind": "word",
++   "off": "0xE7A4",
++   "target": "0x18001534"
++  },
++  {
++   "kind": "word",
++   "off": "0xE840",
++   "target": "0x18001A84"
++  },
++  {
++   "kind": "word",
++   "off": "0xEB44",
++   "target": "0x1800164C"
++  },
++  {
++   "kind": "word",
++   "off": "0xFC48",
++   "target": "0x18003894"
++  },
++  {
++   "kind": "word",
++   "off": "0xFC4C",
++   "target": "0x18001684"
++  },
++  {
++   "kind": "word",
++   "off": "0x105C4",
++   "target": "0x18003948"
++  },
++  {
++   "kind": "word",
++   "off": "0x105C8",
++   "target": "0x18003998"
++  },
++  {
++   "kind": "word",
++   "off": "0x10CBC",
++   "target": "0x18001684"
++  },
++  {
++   "kind": "word",
++   "off": "0x11750",
++   "target": "0x18001684"
++  },
++  {
++   "kind": "word",
++   "off": "0x11754",
++   "target": "0x18001674"
++  },
++  {
++   "kind": "word",
++   "off": "0x1197C",
++   "target": "0x18001674"
++  },
++  {
++   "kind": "word",
++   "off": "0x12780",
++   "target": "0x18003324"
++  },
++  {
++   "kind": "word",
++   "off": "0x131B8",
++   "target": "0x180039C0"
++  },
++  {
++   "kind": "word",
++   "off": "0x131BC",
++   "target": "0x180039AC"
++  },
++  {
++   "kind": "word",
++   "off": "0x1367C",
++   "target": "0x18003448"
++  },
++  {
++   "kind": "word",
++   "off": "0x142CC",
++   "target": "0x18003908"
++  },
++  {
++   "kind": "word",
++   "off": "0x145F8",
++   "target": "0x18003A40"
++  },
++  {
++   "kind": "word",
++   "off": "0x145FC",
++   "target": "0x18003E00"
++  }
++ ],
++ "table_windows": [
++  {
++   "id": "tables",
++   "flash": "0x3070D9C",
++   "run": "0x18000EFC",
++   "len": 12152,
++   "sha256": "10684c33e3cc8238376e455fd96b1c15a863a864420dbbaa4589803c4eb0b0e1",
++   "min_start": "0x18000EFC",
++   "min_len": 12152,
++   "min_sha256": "10684c33e3cc8238376e455fd96b1c15a863a864420dbbaa4589803c4eb0b0e1"
++  }
++ ],
++ "outside_refs": []
++}
+diff --git a/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-020.json.license b/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-020.json.license
+new file mode 100644
+index 0000000..c8719b7
+--- /dev/null
++++ b/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-020.json.license
+@@ -0,0 +1,2 @@
++SPDX-FileCopyrightText: 2026 The RadioFoundry Authors
++SPDX-License-Identifier: MIT
+diff --git a/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-026.json b/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-026.json
+new file mode 100644
+index 0000000..d0a78e8
+--- /dev/null
++++ b/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-026.json
+@@ -0,0 +1,797 @@
++{
++ "format": "rfoundry-codec-map/1",
++ "profile": "dm36-nrfb-026",
++ "board": "dm36",
++ "isa": "csky",
++ "stock": {
++  "name": "C7000_DM36_NRFB_026_20261012.bin",
++  "version": "DM36.NRFB.01.026",
++  "sha256": "2db625ae447ccd26138f4569b5c71d50f0165f6be692ece4b392f3beda3f0b93"
++ },
++ "code": {
++  "flash": "0x30CA79C",
++  "len": 83456,
++  "run": "0x16CDC",
++  "sha256": "63671d3c1176ecbdffd2af3e0120248f019f6e6d04e01edea27ab140f4136e4e",
++  "reachable_len": 83456,
++  "move_alignment": 4
++ },
++ "entries": {
++  "decode": "0x0",
++  "encode": "0x260",
++  "dec_init": "0xB4",
++  "dec_set": "0x84",
++  "enc_init": "0x314",
++  "enc_set": "0x2E4",
++  "fec_init": "0x1BF8"
++ },
++ "self_refs": [
++  {
++   "kind": "word",
++   "off": "0x1AD4",
++   "value": "0x19540"
++  },
++  {
++   "kind": "word",
++   "off": "0x1AD8",
++   "value": "0x22754"
++  },
++  {
++   "kind": "word",
++   "off": "0x2E8C",
++   "value": "0x26CAC"
++  }
++ ],
++ "table_refs": [
++  {
++   "kind": "word",
++   "off": "0x25C",
++   "target": "0x1800118C"
++  },
++  {
++   "kind": "word",
++   "off": "0xDFC",
++   "target": "0x180014F0"
++  },
++  {
++   "kind": "word",
++   "off": "0xE00",
++   "target": "0x18001500"
++  },
++  {
++   "kind": "word",
++   "off": "0xE04",
++   "target": "0x180014C8"
++  },
++  {
++   "kind": "word",
++   "off": "0xE08",
++   "target": "0x180014E8"
++  },
++  {
++   "kind": "word",
++   "off": "0xE0C",
++   "target": "0x180014F8"
++  },
++  {
++   "kind": "word",
++   "off": "0xE10",
++   "target": "0x18001510"
++  },
++  {
++   "kind": "word",
++   "off": "0xE14",
++   "target": "0x18001520"
++  },
++  {
++   "kind": "word",
++   "off": "0xE18",
++   "target": "0x18001508"
++  },
++  {
++   "kind": "word",
++   "off": "0xE1C",
++   "target": "0x18001518"
++  },
++  {
++   "kind": "word",
++   "off": "0x1244",
++   "target": "0x18001528"
++  },
++  {
++   "kind": "word",
++   "off": "0x1D4C",
++   "target": "0x18000F8C"
++  },
++  {
++   "kind": "word",
++   "off": "0x235C",
++   "target": "0x18001714"
++  },
++  {
++   "kind": "word",
++   "off": "0x23E0",
++   "target": "0x180016E4"
++  },
++  {
++   "kind": "word",
++   "off": "0x24E0",
++   "target": "0x180016E4"
++  },
++  {
++   "kind": "word",
++   "off": "0x25A0",
++   "target": "0x180016F0"
++  },
++  {
++   "kind": "word",
++   "off": "0x2684",
++   "target": "0x180016F0"
++  },
++  {
++   "kind": "word",
++   "off": "0x2700",
++   "target": "0x180016FC"
++  },
++  {
++   "kind": "word",
++   "off": "0x279C",
++   "target": "0x180016FC"
++  },
++  {
++   "kind": "word",
++   "off": "0x37E8",
++   "target": "0x18003400"
++  },
++  {
++   "kind": "word",
++   "off": "0x38DC",
++   "target": "0x18001254"
++  },
++  {
++   "kind": "word",
++   "off": "0x3B1C",
++   "target": "0x180033B8"
++  },
++  {
++   "kind": "word",
++   "off": "0x3B20",
++   "target": "0x18003490"
++  },
++  {
++   "kind": "word",
++   "off": "0x46E0",
++   "target": "0x18003668"
++  },
++  {
++   "kind": "word",
++   "off": "0x4A90",
++   "target": "0x18003668"
++  },
++  {
++   "kind": "word",
++   "off": "0x6A20",
++   "target": "0x18001714"
++  },
++  {
++   "kind": "word",
++   "off": "0x9500",
++   "target": "0x180014B8"
++  },
++  {
++   "kind": "word",
++   "off": "0x97E8",
++   "target": "0x180014B8"
++  },
++  {
++   "kind": "word",
++   "off": "0x9E58",
++   "target": "0x180014A8"
++  },
++  {
++   "kind": "word",
++   "off": "0x9E5C",
++   "target": "0x18001566"
++  },
++  {
++   "kind": "word",
++   "off": "0x9E60",
++   "target": "0x180015A0"
++  },
++  {
++   "kind": "word",
++   "off": "0xA180",
++   "target": "0x1800108C"
++  },
++  {
++   "kind": "word",
++   "off": "0xA184",
++   "target": "0x180014A8"
++  },
++  {
++   "kind": "word",
++   "off": "0xAFE8",
++   "target": "0x18003618"
++  },
++  {
++   "kind": "word",
++   "off": "0xAFEC",
++   "target": "0x180014B0"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7A0",
++   "target": "0x18002114"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7A4",
++   "target": "0x18002174"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7A8",
++   "target": "0x18002D74"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7AC",
++   "target": "0x18003174"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7B0",
++   "target": "0x18003274"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7B4",
++   "target": "0x180032F4"
++  },
++  {
++   "kind": "word",
++   "off": "0xB7B8",
++   "target": "0x18003374"
++  },
++  {
++   "kind": "word",
++   "off": "0xBE94",
++   "target": "0x18003924"
++  },
++  {
++   "kind": "word",
++   "off": "0xBE98",
++   "target": "0x18001714"
++  },
++  {
++   "kind": "word",
++   "off": "0xC114",
++   "target": "0x1800370C"
++  },
++  {
++   "kind": "word",
++   "off": "0xC9BC",
++   "target": "0x1800370C"
++  },
++  {
++   "kind": "word",
++   "off": "0xD3CC",
++   "target": "0x18001538"
++  },
++  {
++   "kind": "word",
++   "off": "0xDC44",
++   "target": "0x18001538"
++  },
++  {
++   "kind": "word",
++   "off": "0xE07C",
++   "target": "0x180016FC"
++  },
++  {
++   "kind": "word",
++   "off": "0xE3A8",
++   "target": "0x18001558"
++  },
++  {
++   "kind": "word",
++   "off": "0xE3AC",
++   "target": "0x1800155C"
++  },
++  {
++   "kind": "word",
++   "off": "0xE480",
++   "target": "0x18001B14"
++  },
++  {
++   "kind": "word",
++   "off": "0xE544",
++   "target": "0x18001B14"
++  },
++  {
++   "kind": "word",
++   "off": "0xE6FC",
++   "target": "0x180015F8"
++  },
++  {
++   "kind": "word",
++   "off": "0xE7A4",
++   "target": "0x180015C4"
++  },
++  {
++   "kind": "word",
++   "off": "0xE840",
++   "target": "0x18001B14"
++  },
++  {
++   "kind": "word",
++   "off": "0xEB44",
++   "target": "0x180016DC"
++  },
++  {
++   "kind": "word",
++   "off": "0xFC48",
++   "target": "0x18003924"
++  },
++  {
++   "kind": "word",
++   "off": "0xFC4C",
++   "target": "0x18001714"
++  },
++  {
++   "kind": "word",
++   "off": "0x105C4",
++   "target": "0x180039D8"
++  },
++  {
++   "kind": "word",
++   "off": "0x105C8",
++   "target": "0x18003A28"
++  },
++  {
++   "kind": "word",
++   "off": "0x10CBC",
++   "target": "0x18001714"
++  },
++  {
++   "kind": "word",
++   "off": "0x11750",
++   "target": "0x18001714"
++  },
++  {
++   "kind": "word",
++   "off": "0x11754",
++   "target": "0x18001704"
++  },
++  {
++   "kind": "word",
++   "off": "0x1197C",
++   "target": "0x18001704"
++  },
++  {
++   "kind": "word",
++   "off": "0x12780",
++   "target": "0x180033B4"
++  },
++  {
++   "kind": "word",
++   "off": "0x131B8",
++   "target": "0x18003A50"
++  },
++  {
++   "kind": "word",
++   "off": "0x131BC",
++   "target": "0x18003A3C"
++  },
++  {
++   "kind": "word",
++   "off": "0x1367C",
++   "target": "0x180034D8"
++  },
++  {
++   "kind": "word",
++   "off": "0x142CC",
++   "target": "0x18003998"
++  },
++  {
++   "kind": "word",
++   "off": "0x145F8",
++   "target": "0x18003AD0"
++  },
++  {
++   "kind": "word",
++   "off": "0x145FC",
++   "target": "0x18003E90"
++  }
++ ],
++ "table_windows": [
++  {
++   "id": "tables",
++   "flash": "0x30750AC",
++   "run": "0x18000F8C",
++   "len": 12152,
++   "sha256": "10684c33e3cc8238376e455fd96b1c15a863a864420dbbaa4589803c4eb0b0e1",
++   "min_start": "0x18000F8C",
++   "min_len": 12152,
++   "min_sha256": "10684c33e3cc8238376e455fd96b1c15a863a864420dbbaa4589803c4eb0b0e1"
++  }
++ ],
++ "outside_refs": [],
++ "island_ptrs": [],
++ "island_refs": [],
++ "objects": [
++  {
++   "start": "0x18000F8C",
++   "len": 256,
++   "len_conservative": 256,
++   "bound": "to next object",
++   "flash": "0x30750AC"
++  },
++  {
++   "start": "0x1800108C",
++   "len": 256,
++   "len_conservative": 256,
++   "bound": "to next object",
++   "flash": "0x30751AC"
++  },
++  {
++   "start": "0x1800118C",
++   "len": 200,
++   "len_conservative": 200,
++   "bound": "to next object",
++   "flash": "0x30752AC"
++  },
++  {
++   "start": "0x18001254",
++   "len": 596,
++   "len_conservative": 596,
++   "bound": "to next object",
++   "flash": "0x3075374"
++  },
++  {
++   "start": "0x180014A8",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x30755C8"
++  },
++  {
++   "start": "0x180014B0",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x30755D0"
++  },
++  {
++   "start": "0x180014B8",
++   "len": 16,
++   "len_conservative": 16,
++   "bound": "to next object",
++   "flash": "0x30755D8"
++  },
++  {
++   "start": "0x180014C8",
++   "len": 32,
++   "len_conservative": 32,
++   "bound": "to next object",
++   "flash": "0x30755E8"
++  },
++  {
++   "start": "0x180014E8",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x3075608"
++  },
++  {
++   "start": "0x180014F0",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x3075610"
++  },
++  {
++   "start": "0x180014F8",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x3075618"
++  },
++  {
++   "start": "0x18001500",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x3075620"
++  },
++  {
++   "start": "0x18001508",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x3075628"
++  },
++  {
++   "start": "0x18001510",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x3075630"
++  },
++  {
++   "start": "0x18001518",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x3075638"
++  },
++  {
++   "start": "0x18001520",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x3075640"
++  },
++  {
++   "start": "0x18001528",
++   "len": 16,
++   "len_conservative": 16,
++   "bound": "to next object",
++   "flash": "0x3075648"
++  },
++  {
++   "start": "0x18001538",
++   "len": 32,
++   "len_conservative": 32,
++   "bound": "to next object",
++   "flash": "0x3075658"
++  },
++  {
++   "start": "0x18001558",
++   "len": 4,
++   "len_conservative": 4,
++   "bound": "to next object",
++   "flash": "0x3075678"
++  },
++  {
++   "start": "0x1800155C",
++   "len": 10,
++   "len_conservative": 10,
++   "bound": "to next object",
++   "flash": "0x307567C"
++  },
++  {
++   "start": "0x18001566",
++   "len": 58,
++   "len_conservative": 58,
++   "bound": "to next object",
++   "flash": "0x3075686"
++  },
++  {
++   "start": "0x180015A0",
++   "len": 36,
++   "len_conservative": 36,
++   "bound": "to next object",
++   "flash": "0x30756C0"
++  },
++  {
++   "start": "0x180015C4",
++   "len": 52,
++   "len_conservative": 52,
++   "bound": "to next object",
++   "flash": "0x30756E4"
++  },
++  {
++   "start": "0x180015F8",
++   "len": 228,
++   "len_conservative": 228,
++   "bound": "to next object",
++   "flash": "0x3075718"
++  },
++  {
++   "start": "0x180016DC",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x30757FC"
++  },
++  {
++   "start": "0x180016E4",
++   "len": 12,
++   "len_conservative": 12,
++   "bound": "to next object",
++   "flash": "0x3075804"
++  },
++  {
++   "start": "0x180016F0",
++   "len": 12,
++   "len_conservative": 12,
++   "bound": "to next object",
++   "flash": "0x3075810"
++  },
++  {
++   "start": "0x180016FC",
++   "len": 8,
++   "len_conservative": 8,
++   "bound": "to next object",
++   "flash": "0x307581C"
++  },
++  {
++   "start": "0x18001704",
++   "len": 16,
++   "len_conservative": 16,
++   "bound": "to next object",
++   "flash": "0x3075824"
++  },
++  {
++   "start": "0x18001714",
++   "len": 1024,
++   "len_conservative": 1024,
++   "bound": "to next object",
++   "flash": "0x3075834"
++  },
++  {
++   "start": "0x18001B14",
++   "len": 1536,
++   "len_conservative": 1536,
++   "bound": "to next object",
++   "flash": "0x3075C34"
++  },
++  {
++   "start": "0x18002114",
++   "len": 96,
++   "len_conservative": 96,
++   "bound": "to next object",
++   "flash": "0x3076234"
++  },
++  {
++   "start": "0x18002174",
++   "len": 3072,
++   "len_conservative": 3072,
++   "bound": "to next object",
++   "flash": "0x3076294"
++  },
++  {
++   "start": "0x18002D74",
++   "len": 1024,
++   "len_conservative": 1024,
++   "bound": "to next object",
++   "flash": "0x3076E94"
++  },
++  {
++   "start": "0x18003174",
++   "len": 256,
++   "len_conservative": 256,
++   "bound": "to next object",
++   "flash": "0x3077294"
++  },
++  {
++   "start": "0x18003274",
++   "len": 128,
++   "len_conservative": 128,
++   "bound": "to next object",
++   "flash": "0x3077394"
++  },
++  {
++   "start": "0x180032F4",
++   "len": 128,
++   "len_conservative": 128,
++   "bound": "to next object",
++   "flash": "0x3077414"
++  },
++  {
++   "start": "0x18003374",
++   "len": 68,
++   "len_conservative": 68,
++   "bound": "to next object",
++   "flash": "0x3077494"
++  },
++  {
++   "start": "0x180033B8",
++   "len": 72,
++   "len_conservative": 72,
++   "bound": "to next object",
++   "flash": "0x30774D8"
++  },
++  {
++   "start": "0x18003400",
++   "len": 144,
++   "len_conservative": 144,
++   "bound": "to next object",
++   "flash": "0x3077520"
++  },
++  {
++   "start": "0x18003490",
++   "len": 72,
++   "len_conservative": 72,
++   "bound": "to next object",
++   "flash": "0x30775B0"
++  },
++  {
++   "start": "0x180034D8",
++   "len": 320,
++   "len_conservative": 320,
++   "bound": "to next object",
++   "flash": "0x30775F8"
++  },
++  {
++   "start": "0x18003618",
++   "len": 80,
++   "len_conservative": 80,
++   "bound": "to next object",
++   "flash": "0x3077738"
++  },
++  {
++   "start": "0x18003668",
++   "len": 164,
++   "len_conservative": 164,
++   "bound": "to next object",
++   "flash": "0x3077788"
++  },
++  {
++   "start": "0x1800370C",
++   "len": 536,
++   "len_conservative": 536,
++   "bound": "to next object",
++   "flash": "0x307782C"
++  },
++  {
++   "start": "0x18003924",
++   "len": 116,
++   "len_conservative": 116,
++   "bound": "to next object",
++   "flash": "0x3077A44"
++  },
++  {
++   "start": "0x18003998",
++   "len": 64,
++   "len_conservative": 64,
++   "bound": "to next object",
++   "flash": "0x3077AB8"
++  },
++  {
++   "start": "0x180039D8",
++   "len": 80,
++   "len_conservative": 80,
++   "bound": "to next object",
++   "flash": "0x3077AF8"
++  },
++  {
++   "start": "0x18003A28",
++   "len": 20,
++   "len_conservative": 20,
++   "bound": "to next object",
++   "flash": "0x3077B48"
++  },
++  {
++   "start": "0x18003A3C",
++   "len": 20,
++   "len_conservative": 20,
++   "bound": "to next object",
++   "flash": "0x3077B5C"
++  },
++  {
++   "start": "0x18003A50",
++   "len": 128,
++   "len_conservative": 128,
++   "bound": "to next object",
++   "flash": "0x3077B70"
++  },
++  {
++   "start": "0x18003AD0",
++   "len": 1076,
++   "len_conservative": 1076,
++   "bound": "to window end (conservative)",
++   "flash": "0x3077BF0"
++  }
++ ],
++ "groups": [],
++ "islands": [],
++ "branches": [],
++ "compaction": {
++  "packed_len": 95608,
++  "packed_len_conservative": 95608,
++  "islands_len": 0,
++  "objects_len": 12152
++ }
++}
+diff --git a/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-026.json.license b/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-026.json.license
+new file mode 100644
+index 0000000..c8719b7
+--- /dev/null
++++ b/tools/rfoundry/rfoundry/codec_maps/dm36/dm36-nrfb-026.json.license
+@@ -0,0 +1,2 @@
++SPDX-FileCopyrightText: 2026 The RadioFoundry Authors
++SPDX-License-Identifier: MIT
+diff --git a/tools/rfoundry/rfoundry/registry.json b/tools/rfoundry/rfoundry/registry.json
+index 919f9c9..68e1b01 100644
+--- a/tools/rfoundry/rfoundry/registry.json
++++ b/tools/rfoundry/rfoundry/registry.json
+@@ -571,6 +571,153 @@
+    "build_options": [],
+    "cps_radio_types": []
+   },
++  "dm36": {
++   "id": "dm36",
++   "name": "Baofeng DM-36",
++   "model": "DM-36",
++   "part_of": null,
++   "platform": "hrc7000",
++   "platform_stubs": [],
++   "family": "serial-loader",
++   "link": "serial-cable",
++   "release": "testing",
++   "debuglink_names": [
++    "Baofeng DM-36",
++    "dm36"
++   ],
++   "rom_base": 50331648,
++   "app_base": 50380800,
++   "flash_end": 51380224,
++   "app_region": [
++    50380800,
++    51281920
++   ],
++   "sectors": [
++    [
++     0,
++     50380800,
++     901120
++    ],
++    [
++     1,
++     51281920,
++     98304
++    ]
++   ],
++   "protected": [
++    [
++     50331648,
++     50380800
++    ]
++   ],
++   "protect": [
++    {
++     "mem": "data",
++     "start": 0,
++     "end": 823296,
++     "what": "radio-owned header and native codeplug pool, including factory calibration (hardware-dm36.md 10)"
++    },
++    {
++     "mem": "data",
++     "start": 823296,
++     "end": 1347584,
++     "what": "dense radio-owned data (hardware-dm36.md 10)"
++    },
++    {
++     "mem": "data",
++     "start": 1376256,
++     "end": 1531904,
++     "what": "boot images (hardware-dm36.md 10)"
++    },
++    {
++     "mem": "data",
++     "start": 1572864,
++     "end": 2072576,
++     "what": "radio-owned tables and fonts (hardware-dm36.md 10)"
++    },
++    {
++     "mem": "data",
++     "start": 2101248,
++     "end": 2613248,
++     "what": "radio-owned data and voice prompts (hardware-dm36.md 10)"
++    },
++    {
++     "mem": "data",
++     "start": 7192576,
++     "end": 7241728,
++     "what": "sparse radio-owned sectors (hardware-dm36.md 10)"
++    }
++   ],
++   "keep_codec_supported": false,
++   "first_stage": null,
++   "codec_tool": "hrc7000_codec",
++   "codec_stock": [],
++   "codec": {
++    "id": "dm36-020",
++    "windows": [
++     [
++      51281920,
++      98304
++     ]
++    ],
++    "installed": [],
++    "sources": [
++     "a program flash read of the radio"
++    ]
++   },
++   "codec_code": 51281920,
++   "codec_slot": [
++    51281920,
++    51380224
++   ],
++   "codec_run": [
++    276992,
++    360448
++   ],
++   "codec_tables": [
++    402656840,
++    402669316
++   ],
++   "loader_id": "BFUV36-V1",
++   "loader_keys": "PTT + SK1 (reported)",
++   "loader_sign": "",
++   "bootloader_steps": [
++    "With the owner supervising, verify complete program- and data-flash backups and the recovery procedure before any write.",
++    "Enter the SoC boot ROM and load the universal stub with this board profile; do not use the stock updater.",
++    "Confirm the target, image bounds and readback plan; write only the reviewed application at program offset 0xC000, preserving 0x0000-0xBFFF.",
++    "Keep data flash read-only. Read back and compare the application before attempting a supervised first boot."
++   ],
++   "stock_download": null,
++   "key_sha256": null,
++   "key_prefix": null,
++   "dfu_ids": null,
++   "dfu_string1": null,
++   "dfu_product": null,
++   "dfu_layout": null,
++   "original_version": null,
++   "original_backup": null,
++   "stub": {
++    "tool": "stubtool",
++    "id": 7,
++    "tested": false,
++    "latch": 255,
++    "key": 255,
++    "nand": false,
++    "progmem": 1048576,
++    "stock_console": null,
++    "rom_entry": null,
++    "led": {
++     "red": 33,
++     "green": 32
++    },
++    "calibration": {
++     "area": 823296,
++     "page_id": 2
++    }
++   },
++   "build_options": [],
++   "cps_radio_types": []
++  },
+   "md380": {
+    "id": "md380",
+    "name": "TYT MD-380",

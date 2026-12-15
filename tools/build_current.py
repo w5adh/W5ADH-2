@@ -500,6 +500,9 @@ def main():
 	                help='measured per-board RF profiles for Phase 2 transmit')
 	ap.add_argument('--bench-tx-1p25m', action='store_true',
 	                help='write the 220–230 MHz bench build with a separate name and output directory')
+	ap.add_argument('--board', choices=('dm32', 'dm36'), default='dm32',
+	                help='dm36: the Baofeng DM-36, experimental (integration/current/dm36-board.patch on the Capsule tree; '
+	                'TREE/build/dm36/rfoundry_dm36.bin)')
 	ap.add_argument('--language', choices=('en', 'es'), default='en',
 	                help='the radio\'s language: es builds it in Spanish in place of English (no Language choice)')
 	ap.add_argument('--monitor-cw-tests-only', action='store_true',
@@ -530,6 +533,10 @@ def main():
 		disabled.add('mdc1200')
 	dstar = 'dstar' not in disabled
 	prepare(tree, dstar)
+	if args.board == 'dm36':
+		# The DM-36 bring-up (RadioFoundry #607) on the DM-32UV's sources: only this board's tree gets it, so the other
+		# radios' builds stay as they are
+		run('git', 'apply', '--binary', PATCH_DIR / 'dm36-board.patch', cwd=tree)
 	if args.p25_phase2:
 		run('git', 'apply', '--binary', PATCH_DIR / 'p25-phase2.patch', cwd=tree)
 		if args.p25_phase2_calibration:
@@ -566,7 +573,7 @@ def main():
 	                else 'n' for key, name in EXPERIMENTAL_MODULES.items()})
 	if args.language == 'es':
 		options.update(LANG_ES='n', LANG_ONLY_ES='y')
-	run('make', '-j%d' % args.jobs, 'BOARD=dm32', 'CROSS=' + args.cross, 'GITVERSION=' + version,
+	run('make', '-j%d' % args.jobs, 'BOARD=' + args.board, 'CROSS=' + args.cross, 'GITVERSION=' + version,
 	    'GITDIRTY=', 'RFOUNDRY_GIT_TIME=' + git_time, 'RFOUNDRY_PRESET=' + preset, *variant, *bench_options,
 	    *(f'CONFIG_{name}={value}' for name, value in options.items()), *dstar_options, *p25_phase2_options, 'all', 'stack-check', cwd=tree)
 
