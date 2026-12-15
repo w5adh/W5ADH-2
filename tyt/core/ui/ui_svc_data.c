@@ -32,6 +32,11 @@ static void contact_name(uint32_t id, bool group, char *out, size_t len)
 	}
 }
 
+// DM-36 builds set CAPSULE_MSGLOG=0: no RAM to spare for the history's index
+#ifndef CAPSULE_MSGLOG
+#define CAPSULE_MSGLOG 1
+#endif
+#if CAPSULE_MSGLOG
 // ======================= Capsule message history =======================
 // The DMR messages received and sent, in the board's flash (hal_flash_map_t.msglog_*): a ring of 256-byte records,
 // written once each, the oldest sector erased when the ring comes round. A record:
@@ -261,22 +266,32 @@ static void log_mark_read(uint8_t i)
 	}
 }
 
+#else
+#define log_ready() false
+bool ui_svc_msglog_on(void) { return false; }
+bool ui_svc_msg_sent(uint16_t i) { (void)i; return false; }
+#endif
+
 uint16_t ui_svc_msg_count(void)
 {
+#if CAPSULE_MSGLOG
 	if (log_ready())
 		return lx_n;
+#endif
 	int n = sms_inbox_count();
 	return (uint16_t)(n < 0 ? 0 : n);
 }
 
 uint16_t ui_svc_msg_unread(void)
 {
+#if CAPSULE_MSGLOG
 	if (log_ready()) {
 		uint16_t u = 0;
 		for (uint8_t i = 0; i < lx_n; i++)
 			u += (lx[i].flags & (LOG_F_RECEIVED | LOG_F_UNREAD)) == (LOG_F_RECEIVED | LOG_F_UNREAD);
 		return u;
 	}
+#endif
 	int n = sms_inbox_unread();
 	return (uint16_t)(n < 0 ? 0 : n);
 }
@@ -295,11 +310,13 @@ static void message_copy(ui_msg_t *out)
 
 uint16_t ui_svc_msg_get(uint16_t i, ui_msg_t *out)
 {
+#if CAPSULE_MSGLOG
 	if (log_ready()) {
 		if (i >= lx_n || (out != NULL && !log_get((uint8_t)i, out)))
 			return 0;
 		return log_id((uint8_t)i);
 	}
+#endif
 	if (!sms_inbox_get(i, &inbox_message))
 		return 0;
 	if (out != NULL)
@@ -309,6 +326,7 @@ uint16_t ui_svc_msg_get(uint16_t i, ui_msg_t *out)
 
 int ui_svc_msg_find(uint16_t id, ui_msg_t *out, bool mark_read)
 {
+#if CAPSULE_MSGLOG
 	if (log_ready()) {
 		int k = log_find(id);
 		if (k < 0 || (out != NULL && !log_get((uint8_t)k, out)))
@@ -317,6 +335,7 @@ int ui_svc_msg_find(uint16_t id, ui_msg_t *out, bool mark_read)
 			log_mark_read((uint8_t)k);
 		return k;
 	}
+#endif
 	int i = sms_inbox_find(id, out != NULL ? &inbox_message : NULL, mark_read);
 	if (i >= 0 && out != NULL)
 		message_copy(out);
@@ -325,6 +344,7 @@ int ui_svc_msg_find(uint16_t id, ui_msg_t *out, bool mark_read)
 
 bool ui_svc_msg_delete(uint16_t id)
 {
+#if CAPSULE_MSGLOG
 	if (log_ready()) {
 		int k = log_find(id);
 		if (k < 0)
@@ -334,6 +354,7 @@ bool ui_svc_msg_delete(uint16_t id)
 		lx_n--;
 		return true;
 	}
+#endif
 	return sms_inbox_delete_id(id);
 }
 
@@ -342,13 +363,16 @@ bool ui_svc_msg_send(uint32_t dst, bool group, const char *text)
 	// A message to a person asks for the acknowledgment ("Delivered") where its format has one; a group message
 	// can't. The format (ETSI IP text, ETSI short data or TMS) is the radio's setting (dmrDataSettings_t smsFormat)
 	bool ok = sms_send(dst, group, text, !group, DMR_SMS_FORMAT_DEFAULT);
+#if CAPSULE_MSGLOG
 	if (ok)
 		log_add(false, dst, group, text);	// Capsule: Sent keeps it
+#endif
 	return ok;
 }
 
 bool ui_svc_msg_reply(uint16_t id, const char *text)
 {
+#if CAPSULE_MSGLOG
 	if (log_ready()) {
 		int k = log_find(id);
 		ui_msg_t m;
@@ -357,6 +381,7 @@ bool ui_svc_msg_reply(uint16_t id, const char *text)
 		// to the sender, privately (one we sent: where it went)
 		return ui_svc_msg_send(m.src, m.sent && m.group, text);
 	}
+#endif
 	return sms_inbox_find(id, &inbox_message, false) >= 0 &&
 	       sms_send(inbox_message.src, false, text, true, (dmr_sms_format_t)inbox_message.format);
 }
@@ -408,8 +433,10 @@ void ui_svc_poll(void)
 		ui_msg_t m;
 		ev.kind = UI_EV_MESSAGE;
 		ev.index = 0;	// the newest
+#if CAPSULE_MSGLOG
 		if (log_ready() && sms_inbox_get(0, &inbox_message))
 			log_add(true, inbox_message.src, inbox_message.group, inbox_message.text);	// Capsule: the Inbox
+#endif
 		if (ui_svc_msg_get(0, &m)) {
 			strncpy(ev.text, m.text, sizeof ev.text - 1);
 		}
