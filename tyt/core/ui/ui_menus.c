@@ -778,9 +778,12 @@ static bool aprs_new_available(void)
 #endif
 }
 
+// Capsule: row 0 is New DMR message, to a DMR ID typed in (or a contact's), where the build sends DMR text
+static uint16_t dmr_new_rows(void) { return CONFIG_DMR && (feats() & UI_FEAT_SMS) ? 1u : 0u; }
+
 static uint16_t msgs_count(void)
 {
-	return ui_svc_msg_count() + ui_svc_aprs_msg_count() + (aprs_new_available() ? 1u : 0u);
+	return dmr_new_rows() + ui_svc_msg_count() + ui_svc_aprs_msg_count() + (aprs_new_available() ? 1u : 0u);
 }
 
 // Both inboxes are newest first. Merge their small RAM lists by age for the shared Messages screen.
@@ -814,6 +817,11 @@ static bool msg_row(uint16_t row, bool *aprs, uint16_t *index)
 
 static void msgs_item(uint16_t i, ui_item_t *it)
 {
+	if (i < dmr_new_rows()) {
+		str_copy(it->label, sizeof it->label, TR(MSG_ROW_NEW_DMR, "New DMR message"));
+		return;
+	}
+	i = (uint16_t)(i - dmr_new_rows());
 	uint16_t dmr_count = ui_svc_msg_count();
 	uint16_t aprs_count = ui_svc_aprs_msg_count();
 	if (aprs_new_available() && i == dmr_count + aprs_count) {
@@ -861,6 +869,11 @@ static void msgs_item(uint16_t i, ui_item_t *it)
 static void msgs_select(uint16_t i, bool hold)
 {
 	(void)hold;
+	if (i < dmr_new_rows()) {
+		ui_push(SCR_MSG_TO, 0);
+		return;
+	}
+	i = (uint16_t)(i - dmr_new_rows());
 	if (aprs_new_available() && i == ui_svc_msg_count() + ui_svc_aprs_msg_count())
 		ui_aprs_compose("");
 	else {
@@ -888,6 +901,9 @@ static bool msg_target_of(uint16_t id, ui_target_t *t)
 
 static void msgs_context(uint16_t i)
 {
+	if (i < dmr_new_rows())
+		return;
+	i = (uint16_t)(i - dmr_new_rows());
 	bool aprs;
 	uint16_t index;
 	if (!msg_row(i, &aprs, &index))
@@ -903,6 +919,79 @@ static void msgs_context(uint16_t i)
 	if (id != 0 && msg_target_of(id, &t))
 		ui_open_actions(&t);
 }
+
+// New DMR message: the DMR ID typed on the keypad (a saved contact's name shows under it), OK writes the message
+static char msg_to[9];
+
+static void msg_to_enter(void) { msg_to[0] = 0; }
+
+static uint32_t msg_to_id(void)
+{
+	uint32_t id = 0;
+	for (const char *p = msg_to; *p; p++)
+		id = id * 10u + (uint32_t)(*p - '0');
+	return id;
+}
+
+static uint16_t msg_to_count(void) { return 2; }
+
+static void msg_to_item(uint16_t i, ui_item_t *it)
+{
+	if (i == 0) {
+		str_copy(it->label, sizeof it->label, TR(MSG_TO_ID, "To DMR ID"));
+		sbuf_t b;
+		sb_init(&b, it->value, sizeof it->value);
+		sb_str(&b, msg_to);
+		sb_chr(&b, '_');
+		return;
+	}
+	uint32_t id = msg_to_id();
+	char name[CODEPLUG_NAME_LEN + 1];
+	if (id != 0 && ui_contact_name(id, false, name))
+		str_copy(it->label, sizeof it->label, name);
+	else
+		str_copy(it->label, sizeof it->label, TR(MSG_TO_HOW, "Type the ID, then OK"));
+	it->flags |= UI_ITEM_DIM;
+}
+
+static bool msg_to_key(const input_event_t *ev)
+{
+	if (ev->gesture != GESTURE_PRESS)
+		return false;
+	size_t len = strlen(msg_to);
+	if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
+		if (len < 8u && !(len == 0 && ev->action == ACT_DIGIT_0)) {
+			msg_to[len] = (char)('0' + (ev->action - ACT_DIGIT_0));
+			msg_to[len + 1] = 0;
+		}
+		return true;
+	}
+	if (ev->action == ACT_BACK && len > 0) {
+		msg_to[len - 1] = 0;
+		return true;
+	}
+	if (ev->action == ACT_SELECT) {
+		uint32_t id = msg_to_id();
+		if (id == 0 || id > 16776415u) {
+			ui_toast(TR(MSG_TO_BAD, "Enter a DMR ID up to 16776415"));
+			return true;
+		}
+		memset(&ui_target, 0, sizeof ui_target);
+		ui_target.id = id;
+		ui_target.group = false;
+		ui_target.saved = ui_contact_name(id, false, ui_target.name);
+		ui_pop();
+		ui_push(SCR_COMPOSE, 0);
+		return true;
+	}
+	return false;
+}
+
+static const ui_scr_def_t msg_to_screen = {
+	.name = "message-to", .flags = SF_LIST | SF_FIELD, .prefix = TRN(MSG_ROW_NEW_DMR, "New DMR message"),
+	.hint = TRN(MSG_TO_HINT, "0-9 ID  OK write  Back"),
+	.count = msg_to_count, .item = msg_to_item, .key = msg_to_key, .enter = msg_to_enter,
+};
 
 static const ui_scr_def_t messages_screen = {
 	.name = "messages", .flags = SF_LIST | SF_FIELD, .prefix = TRN(TITLE_MESSAGES, "Messages"),
@@ -9016,7 +9105,7 @@ static const ui_scr_def_t cpf_screen = {
 const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 	[SCR_HOME] = &home_screen, [SCR_QUICK] = &quick_screen, [SCR_HUB] = &hub_screen,
 	[SCR_FIND] = &ui_find_screen, [SCR_ACTIONS] = &actions_screen, [SCR_CONTACTS] = &contacts_screen,
-	[SCR_MESSAGES] = &messages_screen, [SCR_MESSAGE] = &message_screen, [SCR_COMPOSE] = &compose_screen,
+	[SCR_MESSAGES] = &messages_screen, [SCR_MSG_TO] = &msg_to_screen, [SCR_MESSAGE] = &message_screen, [SCR_COMPOSE] = &compose_screen,
 	[SCR_MESSAGE_READ] = &message_read_screen,
 	[SCR_RECENT] = &recent_screen, [SCR_ZONES] = &channels_screen, [SCR_ZONE] = &zone_screen,
 #if CONFIG_ZONE_EDIT

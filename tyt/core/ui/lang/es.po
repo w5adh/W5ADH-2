@@ -1808,9 +1808,34 @@ msgid "Contacts: not in this build"
 msgstr "Contactos: no disponible"
 
 #: core/ui/ui_menus.c
+msgctxt "MSG_ROW_NEW_DMR"
+msgid "New DMR message"
+msgstr "Nuevo mensaje DMR"
+
+#: core/ui/ui_menus.c
 msgctxt "MSG_ROW_NEW_APRS"
 msgid "New APRS message"
 msgstr "Nuevo mensaje APRS"
+
+#: core/ui/ui_menus.c
+msgctxt "MSG_TO_ID"
+msgid "To DMR ID"
+msgstr "Para ID DMR"
+
+#: core/ui/ui_menus.c
+msgctxt "MSG_TO_HOW"
+msgid "Type the ID, then OK"
+msgstr "Escribe el ID y pulsa OK"
+
+#: core/ui/ui_menus.c
+msgctxt "MSG_TO_BAD"
+msgid "Enter a DMR ID up to 16776415"
+msgstr "Escribe un ID DMR hasta 16776415"
+
+#: core/ui/ui_menus.c
+msgctxt "MSG_TO_HINT"
+msgid "0-9 ID  OK write  Back"
+msgstr "0-9 ID  OK escribir  Atrás"
 
 #: core/ui/ui_menus.c
 msgctxt "MSG_HINT_LIST"

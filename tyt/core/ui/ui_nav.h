@@ -57,6 +57,7 @@ typedef enum {
 #endif
 	SCR_BUDDY_ADD,			// Capsule: # on Home with a caller heard: add or remove them as a buddy, or their actions
 	SCR_BUDDIES,			// Capsule Buddies (Logbook row 0): the list, hold OK removes
+	SCR_MSG_TO,			// Capsule: New DMR message, the DMR ID to send to
 	SCR_RESTRICT_PIN,		// Capsule Restricted Mode's PIN (arg 0: a new one, turning it on; 1: unlock)
 	SCR_COUNT
 } ui_scr_t;
