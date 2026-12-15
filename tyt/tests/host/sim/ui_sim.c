@@ -2430,9 +2430,23 @@ bool ui_svc_msg_delete(uint16_t id)
 	n_inbox--;
 	return true;
 }
+bool ui_svc_msglog_on(void) { return true; }
+bool ui_svc_msg_sent(uint16_t i) { return i < n_inbox && inbox[i].m.sent; }
 bool ui_svc_msg_send(uint32_t dst, bool group, const char *text)
 {
-	(void)group;
+	if (n_inbox == 8)
+		n_inbox--;
+	memmove(&inbox[1], &inbox[0], n_inbox * sizeof inbox[0]);
+	n_inbox++;
+	memset(&inbox[0], 0, sizeof inbox[0]);
+	if (++last_msg_id > DMR_DATA_INBOX_ID_MAX)
+		last_msg_id = 1;
+	inbox[0].id = last_msg_id;
+	inbox[0].m.src = dst;
+	inbox[0].m.group = group;
+	inbox[0].m.sent = true;
+	inbox[0].at = now_ms;
+	strncpy(inbox[0].m.text, text, UI_MSG_TEXT_MAX);
 	sim_rec.messages_sent++;
 	strncpy(sim_rec.last_text, text, sizeof sim_rec.last_text - 1);
 	sim_rec.tx_id = dst;

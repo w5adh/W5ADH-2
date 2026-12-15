@@ -207,6 +207,7 @@ typedef struct {
 	bool unread;
 	bool sent;		// one we sent
 	uint32_t age_ms;	// how long ago
+	bool earlier;		// Capsule: kept from before the radio was last turned on, the age unknown (age_ms 0)
 	char name[17];		// sender's name if known
 	char text[UI_MSG_TEXT_MAX + 1];
 } ui_msg_t;
@@ -218,6 +219,10 @@ bool ui_svc_msg_delete(uint16_t id);
 // Queue a text message; the result comes back as a ui_notify() event
 bool ui_svc_msg_send(uint32_t dst, bool group, const char *text);
 bool ui_svc_msg_reply(uint16_t id, const char *text);
+// Capsule message history: where the board's flash has room for it, ui_svc_msg_* above are the DMR messages received
+// and sent, kept when the radio is off (newest first, sent ones with .sent), not the few received in RAM
+bool ui_svc_msglog_on(void);
+bool ui_svc_msg_sent(uint16_t i);		// without reading the message: one we sent
 bool ui_svc_radio_check(uint32_t id);
 bool ui_svc_call_alert(uint32_t id);
 // ARS registration with the presence server (Settings > Connections > Data services), as dmrArsState_t

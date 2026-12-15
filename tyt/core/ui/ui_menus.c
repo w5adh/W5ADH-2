@@ -781,16 +781,51 @@ static bool aprs_new_available(void)
 // Capsule: row 0 is New DMR message, to a DMR ID typed in (or a contact's), where the build sends DMR text
 static uint16_t dmr_new_rows(void) { return CONFIG_DMR && (feats() & UI_FEAT_SMS) ? 1u : 0u; }
 
+// Capsule message history: where the DMR messages are kept in flash, the Messages screen (arg 0) shows Inbox and Sent
+// rows after New DMR message, and those open the same screen as a folder (arg MSGS_INBOX / MSGS_SENT)
+#define MSGS_INBOX	1u
+#define MSGS_SENT	2u
+static uint16_t msgs_folder(void) { return ui_frame()->arg; }
+static uint16_t log_rows(void) { return ui_svc_msglog_on() ? 2u : 0u; }
+
+// The DMR messages listed with the APRS ones at the top level: none where they have folders of their own
+static uint16_t dmr_listed(void) { return ui_svc_msglog_on() ? 0u : ui_svc_msg_count(); }
+
+// The folder's n-th message: its index in the message history, or false
+static bool folder_index(uint16_t n, uint16_t *index)
+{
+	bool sent = msgs_folder() == MSGS_SENT;
+	uint16_t total = ui_svc_msg_count();
+	for (uint16_t i = 0; i < total; i++)
+		if (ui_svc_msg_sent(i) == sent && n-- == 0u) {
+			*index = i;
+			return true;
+		}
+	return false;
+}
+
+static uint16_t folder_count(bool sent)
+{
+	uint16_t n = 0, total = ui_svc_msg_count();
+	for (uint16_t i = 0; i < total; i++)
+		n += ui_svc_msg_sent(i) == sent;
+	return n;
+}
+
 static uint16_t msgs_count(void)
 {
-	return dmr_new_rows() + ui_svc_msg_count() + ui_svc_aprs_msg_count() + (aprs_new_available() ? 1u : 0u);
+	if (msgs_folder())
+		return folder_count(msgs_folder() == MSGS_SENT);
+	return dmr_new_rows() + log_rows() + dmr_listed() + ui_svc_aprs_msg_count() + (aprs_new_available() ? 1u : 0u);
 }
+
+static void dmr_msg_item(uint16_t index, ui_item_t *it);
 
 // Both inboxes are newest first. Merge their small RAM lists by age for the shared Messages screen.
 static bool msg_row(uint16_t row, bool *aprs, uint16_t *index)
 {
 	uint16_t d = 0, a = 0;
-	uint16_t nd = ui_svc_msg_count(), na = ui_svc_aprs_msg_count();
+	uint16_t nd = dmr_listed(), na = ui_svc_aprs_msg_count();
 	if (row >= nd + na)
 		return false;
 	for (uint16_t n = 0; n <= row; n++) {
@@ -817,19 +852,38 @@ static bool msg_row(uint16_t row, bool *aprs, uint16_t *index)
 
 static void msgs_item(uint16_t i, ui_item_t *it)
 {
+	uint16_t index;
+	if (msgs_folder()) {
+		if (folder_index(i, &index))
+			dmr_msg_item(index, it);
+		return;
+	}
 	if (i < dmr_new_rows()) {
 		str_copy(it->label, sizeof it->label, TR(MSG_ROW_NEW_DMR, "New DMR message"));
 		return;
 	}
 	i = (uint16_t)(i - dmr_new_rows());
-	uint16_t dmr_count = ui_svc_msg_count();
+	if (i < log_rows()) {
+		bool sent = i == 1u;
+		str_copy(it->label, sizeof it->label, sent ? TR(MSG_ROW_SENT, "Sent") : TR(MSG_ROW_INBOX, "Inbox"));
+		sbuf_t b;
+		sb_init(&b, it->value, sizeof it->value);
+		uint16_t unread = sent ? 0u : ui_svc_msg_unread();
+		sb_u32(&b, unread ? unread : folder_count(sent), 1);
+		if (unread) {
+			sb_str(&b, TR(MSG_ROW_NEW_SUFFIX, " new"));
+			it->flags |= UI_ITEM_WARN;
+		}
+		return;
+	}
+	i = (uint16_t)(i - log_rows());
+	uint16_t dmr_count = dmr_listed();
 	uint16_t aprs_count = ui_svc_aprs_msg_count();
 	if (aprs_new_available() && i == dmr_count + aprs_count) {
 		str_copy(it->label, sizeof it->label, TR(MSG_ROW_NEW_APRS, "New APRS message"));
 		return;
 	}
 	bool aprs;
-	uint16_t index;
 	if (!msg_row(i, &aprs, &index))
 		return;
 	if (aprs) {
@@ -847,6 +901,11 @@ static void msgs_item(uint16_t i, ui_item_t *it)
 			it->flags |= UI_ITEM_WARN;
 		return;
 	}
+	dmr_msg_item(index, it);
+}
+
+static void dmr_msg_item(uint16_t index, ui_item_t *it)
+{
 	ui_msg_t m;
 	if (!ui_svc_msg_get(index, &m))
 		return;
@@ -860,7 +919,8 @@ static void msgs_item(uint16_t i, ui_item_t *it)
 		sb_u32(&b, m.src, 1);
 	sb_str(&b, ": ");
 	sb_str(&b, m.text);
-	ui_sb_age(it->value, sizeof it->value, m.age_ms);
+	if (!m.earlier)
+		ui_sb_age(it->value, sizeof it->value, m.age_ms);
 	it->flags |= UI_ITEM_PREVIEW;	// the start of the message: cut at its end
 	if (m.unread)
 		it->flags |= UI_ITEM_WARN;
@@ -869,12 +929,23 @@ static void msgs_item(uint16_t i, ui_item_t *it)
 static void msgs_select(uint16_t i, bool hold)
 {
 	(void)hold;
+	if (msgs_folder()) {
+		uint16_t index, id;
+		if (folder_index(i, &index) && (id = ui_svc_msg_get(index, NULL)) != 0)
+			ui_push(SCR_MESSAGE, id);
+		return;
+	}
 	if (i < dmr_new_rows()) {
 		ui_push(SCR_MSG_TO, 0);
 		return;
 	}
 	i = (uint16_t)(i - dmr_new_rows());
-	if (aprs_new_available() && i == ui_svc_msg_count() + ui_svc_aprs_msg_count())
+	if (i < log_rows()) {
+		ui_push(SCR_MESSAGES, i == 1u ? MSGS_SENT : MSGS_INBOX);
+		return;
+	}
+	i = (uint16_t)(i - log_rows());
+	if (aprs_new_available() && i == dmr_listed() + ui_svc_aprs_msg_count())
 		ui_aprs_compose("");
 	else {
 		bool aprs;
@@ -894,6 +965,7 @@ static bool msg_target_of(uint16_t id, ui_target_t *t)
 	if (ui_svc_msg_find(id, &m, false) < 0)
 		return false;
 	t->id = m.src;
+	t->group = m.sent && m.group;	// a reply goes to the sender; Send again to where it went
 	strcpy(t->name, m.name);
 	t->saved = m.name[0] != 0;
 	return true;
@@ -901,13 +973,18 @@ static bool msg_target_of(uint16_t id, ui_target_t *t)
 
 static void msgs_context(uint16_t i)
 {
-	if (i < dmr_new_rows())
-		return;
-	i = (uint16_t)(i - dmr_new_rows());
-	bool aprs;
+	bool aprs = false;
 	uint16_t index;
-	if (!msg_row(i, &aprs, &index))
-		return;
+	if (msgs_folder()) {
+		if (!folder_index(i, &index))
+			return;
+	} else {
+		if (i < dmr_new_rows() + log_rows())
+			return;
+		i = (uint16_t)(i - dmr_new_rows() - log_rows());
+		if (!msg_row(i, &aprs, &index))
+			return;
+	}
 	if (aprs) {
 		aprs_msg_t m;
 		if (ui_svc_aprs_msg((uint8_t)index, &m, false))
@@ -1004,17 +1081,22 @@ static const ui_scr_def_t msg_to_screen = {
 	.count = msg_to_count, .item = msg_to_item, .key = msg_to_key, .enter = msg_to_enter,
 };
 
+static const char *msgs_title(void)
+{
+	return !msgs_folder() ? NULL : msgs_folder() == MSGS_SENT ? TR(MSG_ROW_SENT, "Sent") : TR(MSG_ROW_INBOX, "Inbox");
+}
+
 static const ui_scr_def_t messages_screen = {
 	.name = "messages", .flags = SF_LIST | SF_FIELD, .prefix = TRN(TITLE_MESSAGES, "Messages"),
 	.hint = TRN(MSG_HINT_LIST, "OK open  # reply  Back"),
 	.empty = TRN(MSG_EMPTY, "No messages yet"),
-	.count = msgs_count, .item = msgs_item, .select = msgs_select, .context = msgs_context,
+	.count = msgs_count, .item = msgs_item, .select = msgs_select, .context = msgs_context, .title = msgs_title,
 };
 
 // One message: the text, then canned replies first, call, delete. A text the screen shortens gets a Full message row
 // first, which shows all of it on a page of its own
 
-enum { MV_READ, MV_REPLY_OK, MV_REPLY_WAY, MV_CALL, MV_DELETE, MV_COUNT };
+enum { MV_READ, MV_REPLY_OK, MV_REPLY_WAY, MV_CALL, MV_DELETE, MV_COUNT, MV_REPLY = MV_COUNT, MV_AGAIN };
 
 static bool message_aprs(void) { return (ui_frame()->arg & MSG_APRS_ARG) != 0; }
 static uint16_t message_id(void) { return MSG_INDEX(ui_frame()->arg); }
@@ -1025,9 +1107,41 @@ static const char *msg_body(void);
 
 // The action of row i. Whether the Full message row is there is decided once, on entry, and kept in the frame's arg:
 // decided at each draw, a row would appear or go when "9m ago" became "10m ago", and OK on Call could land on Delete
+// Capsule: [Full message], then for APRS Reply "OK", Reply "On my way", Call, Delete; a DMR message received Reply,
+// Reply "OK", Call, Delete; one sent Send again, Call, Delete
+static bool message_sent(void)
+{
+	if (message_aprs())
+		return false;
+	int k = ui_svc_msg_find(message_id(), NULL, false);
+	return k >= 0 && ui_svc_msg_sent((uint16_t)k);
+}
+
+static uint8_t msg_actions(uint8_t *l)
+{
+	uint8_t n = 0;
+	if (ui_frame()->arg & MSG_LONG_ARG)
+		l[n++] = MV_READ;
+	bool dmr = !message_aprs();
+	if (message_sent()) {
+		l[n++] = MV_AGAIN;
+	} else {
+		if (dmr)
+			l[n++] = MV_REPLY;
+		l[n++] = MV_REPLY_OK;
+		if (!dmr)
+			l[n++] = MV_REPLY_WAY;
+	}
+	l[n++] = MV_CALL;
+	l[n++] = MV_DELETE;
+	return n;
+}
+
 static uint8_t msg_action(uint16_t i)
 {
-	return (uint8_t)(i + ((ui_frame()->arg & MSG_LONG_ARG) ? MV_READ : MV_REPLY_OK));
+	uint8_t l[6];
+	uint8_t n = msg_actions(l);
+	return i < n ? l[i] : MV_DELETE;
 }
 
 static void msg_enter(void)
@@ -1048,16 +1162,21 @@ static void msg_enter(void)
 		ui_frame()->arg |= MSG_LONG_ARG;
 }
 
-static uint16_t msg_count(void) { return (uint16_t)(MV_COUNT - msg_action(0)); }
+static uint16_t msg_count(void)
+{
+	uint8_t l[6];
+	return msg_actions(l);
+}
 
 static void msg_item(uint16_t i, ui_item_t *it)
 {
 	static const tr_id_t names[] = { TRN(MSG_ROW_FULL_MESSAGE, "Full message"),
 		TRN(MSG_ROW_REPLY_OK, "Reply \"OK\""), TRN(MSG_ROW_REPLY_ON_MY_WAY, "Reply \"On my way\""),
-		TRN(MSG_ROW_CALL, "Call"), TRN(MSG_ROW_DELETE, "Delete") };
+		TRN(MSG_ROW_CALL, "Call"), TRN(MSG_ROW_DELETE, "Delete"), TRN(MSG_ROW_REPLY, "Reply"),
+		TRN(MSG_ROW_SEND_AGAIN, "Send again") };
 	uint8_t a = msg_action(i);
 	str_copy(it->label, sizeof it->label, tr(names[a]));
-	if ((a == MV_REPLY_OK || a == MV_REPLY_WAY) && !message_aprs() && !(feats() & UI_FEAT_SMS))
+	if ((a == MV_REPLY_OK || a == MV_REPLY_WAY || a >= MV_REPLY) && !message_aprs() && !(feats() & UI_FEAT_SMS))
 		it->flags |= UI_ITEM_DIM;
 	if (a == MV_CALL && message_aprs())
 		it->flags |= UI_ITEM_DIM;
@@ -1077,6 +1196,19 @@ static void msg_select(uint16_t i, bool hold)
 		return;
 	}
 	switch (i) {
+	case MV_REPLY:
+		if (feats() & UI_FEAT_SMS)
+			ui_push(SCR_COMPOSE, 0);
+		break;
+	case MV_AGAIN:
+		if (feats() & UI_FEAT_SMS) {
+			ui_msg_t m;
+			if (ui_svc_msg_find(message_id(), &m, false) >= 0) {
+				str_copy(message_buffer, sizeof message_buffer, m.text);
+				send_text(message_buffer, false, -1);
+			}
+		}
+		break;
 	case MV_REPLY_OK:
 	case MV_REPLY_WAY:
 		if (message_aprs()) {
@@ -1142,6 +1274,16 @@ static const char *msg_title(void)
 	int selected = message_aprs() ? message_aprs_index() : ui_svc_msg_find(message_id(), NULL, false);
 	if (selected < 0)
 		return TR(MSG_TOAST_DELETED, "Message deleted");
+	if (!message_aprs() && ui_svc_msglog_on()) {
+		bool sent = ui_svc_msg_sent((uint16_t)selected);
+		row = 0;
+		for (int k = 0; k < selected; k++)
+			row += ui_svc_msg_sent((uint16_t)k) == sent;
+		sb_u32(&b, row + 1u, 1);
+		sb_str(&b, TR(PART_OF, " of "));
+		sb_u32(&b, folder_count(sent), 1);
+		return t;
+	}
 	while (msg_row(row, &aprs, &index) &&
 	       (aprs != message_aprs() || index != (uint16_t)selected))
 		row++;
@@ -1178,8 +1320,10 @@ static const char *msg_body(void)
 		sb_str(&b, m.name);
 	else
 		sb_u32(&b, m.src, 1);
-	sb_str(&b, ", ");
-	sb_age_long(&b, m.age_ms);
+	if (!m.earlier) {
+		sb_str(&b, ", ");
+		sb_age_long(&b, m.age_ms);
+	}
 	sb_chr(&b, '\n');
 	sb_str(&b, m.text);
 	return message_buffer;

@@ -146,3 +146,8 @@ SCOPE_WAIT_TX	Esperando a que termine la transmisión
 SCOPE_WAIT_CALL	Esperando a que termine la llamada
 SCOPE_WAIT_SCAN	Deteniendo el escaneo
 SCOPE_HINT_BACK	{Atrás: volver al analizador|Atrás: analizador}
+MSG_ROW_INBOX	Recibidos
+MSG_ROW_SENT	Enviados
+MSG_ROW_NEW_SUFFIX	 nuevos
+MSG_ROW_REPLY	Responder
+MSG_ROW_SEND_AGAIN	Enviar de nuevo

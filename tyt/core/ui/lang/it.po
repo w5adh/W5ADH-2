@@ -1813,6 +1813,21 @@ msgid "New DMR message"
 msgstr ""
 
 #: core/ui/ui_menus.c
+msgctxt "MSG_ROW_SENT"
+msgid "Sent"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "MSG_ROW_INBOX"
+msgid "Inbox"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "MSG_ROW_NEW_SUFFIX"
+msgid " new"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "MSG_ROW_NEW_APRS"
 msgid "New APRS message"
 msgstr "Nuovo messaggio APRS"
@@ -1886,6 +1901,16 @@ msgstr "Chiama"
 msgctxt "MSG_ROW_DELETE"
 msgid "Delete"
 msgstr "Elimina"
+
+#: core/ui/ui_menus.c
+msgctxt "MSG_ROW_REPLY"
+msgid "Reply"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "MSG_ROW_SEND_AGAIN"
+msgid "Send again"
+msgstr ""
 
 #: core/ui/ui_menus.c
 msgctxt "MSG_TOAST_DELETED"

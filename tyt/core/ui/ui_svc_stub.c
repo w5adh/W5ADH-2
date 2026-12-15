@@ -99,6 +99,8 @@ WEAK bool ui_svc_key_offered(uint8_t id, int32_t value) { (void)id; (void)value;
 WEAK void ui_svc_apply(uint8_t id, int32_t value) { (void)id; (void)value; }
 
 WEAK uint16_t ui_svc_msg_count(void) { return 0; }
+WEAK bool ui_svc_msglog_on(void) { return false; }
+WEAK bool ui_svc_msg_sent(uint16_t i) { (void)i; return false; }
 WEAK uint16_t ui_svc_msg_unread(void) { return 0; }
 WEAK uint16_t ui_svc_msg_get(uint16_t i, ui_msg_t *out) { (void)i; (void)out; return 0; }
 WEAK int ui_svc_msg_find(uint16_t id, ui_msg_t *out, bool mark_read)
