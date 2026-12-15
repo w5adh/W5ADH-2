@@ -274,7 +274,7 @@ index 19704b8..c298289 100644
  #if CONFIG_GPS
 diff --git a/boards/dm32/board_fields.h b/boards/dm32/board_fields.h
 new file mode 100644
-index 0000000..d066b20
+index 0000000..f0e6162
 --- /dev/null
 +++ b/boards/dm32/board_fields.h
 @@ -0,0 +1,65 @@
@@ -306,7 +306,7 @@ index 0000000..d066b20
 +	.home_key_names = home_key_names,
 +	.home_key_count = sizeof(home_keys),
 +	.radio = &dm32_radio,
-+	.power = &dm32_power,
++	.power = &board_power,
 +	.flash = &hrc_flash_spi0,
 +#if CONFIG_DIAG || (CONFIG_DEBUGLINK && CONFIG_DMR)
 +	.diag_line = dm32_diag_line,
@@ -1466,10 +1466,10 @@ index 7829c8d..ae050e5 100644
  {
  	const fd6818_variant_t *v = dev->variant;
 diff --git a/drivers/rf/fd6818/fd6818.h b/drivers/rf/fd6818/fd6818.h
-index 794ec0b..80f301c 100644
+index 794ec0b..49bb693 100644
 --- a/drivers/rf/fd6818/fd6818.h
 +++ b/drivers/rf/fd6818/fd6818.h
-@@ -51,6 +51,11 @@ typedef struct {
+@@ -51,6 +51,10 @@ typedef struct {
  	// AM audio gain in 0x48 where the board's own AM set-up documents it; 0 keeps the variant's FM word
  	uint16_t am_af_gain;
  	uint16_t r40_tx;		// FM TX reg 0x40 base for the factory calibration byte
@@ -1477,11 +1477,10 @@ index 794ec0b..80f301c 100644
 +	// whose set-up B has no table has no AM worked out there
 +	const fd6818_regval_t *am;
 +	uint16_t am_n;
-+	uint16_t r40_tx;			// FM transmit 0x40: this plus the band's calibration byte (fd6818_fm_tx_cal)
  } fd6818_variant_t;
  
  extern const fd6818_variant_t fd6818_variant_default;
-@@ -58,6 +63,8 @@ extern const fd6818_variant_t fd6818_variant_default;
+@@ -58,6 +62,8 @@ extern const fd6818_variant_t fd6818_variant_default;
  // receive words
  extern const fd6818_variant_t fd6818_variant_b;
  extern const fd6818_variant_t fd6818_variant_b_dmr6943;
@@ -1490,7 +1489,7 @@ index 794ec0b..80f301c 100644
  
  // The AM receiver's gain loop (fd6818_am_status): an index into the 0x13 gain table, the hold before the gain goes up
  // again, and the last 0x67 reading
-@@ -90,7 +97,8 @@ typedef struct {
+@@ -90,7 +96,8 @@ typedef struct {
  #define FD6818_CSS_PLL_LOCK	0x0200u
  #define FD6818_REG_BAND_A	0x1A
  #define FD6818_REG_STATE	0x30
@@ -1500,7 +1499,7 @@ index 794ec0b..80f301c 100644
  #define FD6818_REG_POWER	0x37	// block enables: 0x1F0F receive, 0x1D11 / 0x1D00 receiver asleep (FM / DMR)
  #define FD6818_REG_FREQ_LO	0x38	// 10 Hz units, low 16 bits
  #define FD6818_REG_FREQ_HI	0x39
-@@ -127,6 +135,7 @@ typedef struct {
+@@ -127,6 +134,7 @@ typedef struct {
  #define FD6818_AF_AM		0x6740u
  // Stock's default AM AF gain. AM previously retained FM's 0xBBBF instead of completing the stock AM audio set-up
  #define FD6818_AF_GAIN_AM	0x31EDu
@@ -1508,7 +1507,7 @@ index 794ec0b..80f301c 100644
  // The rest of the radio's own AM set-up (hardware-dm32.md 8.7): 0x13 at full gain (the top of the gain loop's table)
  // and 0x4A
  #define FD6818_GAIN_AM_FULL	0x03FFu
-@@ -158,8 +167,8 @@ typedef struct {
+@@ -158,8 +166,8 @@ typedef struct {
  // bands), the nearest point's value outside them; 0 with no table
  int8_t fd6818_rssi_cal_db(const fd6818_rssi_cal_t *t, uint8_t n, uint32_t hz);
  // Noise for the core's squelch (hal_radio_t status, larger = more noise): reg 0x65 bits 7:0 plus an offset. Without a
@@ -1519,7 +1518,7 @@ index 794ec0b..80f301c 100644
  // sits inside that range and every level opens on noise. The offset lifts the floor above 64 and keeps a strong
  // carrier at 33
  #define FD6818_NOISE_OFFSET	25u
-@@ -226,6 +235,9 @@ void fd6818_set_am(fd6818_t *dev, bool am);
+@@ -226,6 +234,9 @@ void fd6818_set_am(fd6818_t *dev, bool am);
  // nothing and returns false
  bool fd6818_am_status(fd6818_t *dev, uint16_t r65, uint16_t r67, int16_t *rssi_dbm, uint8_t *noise);
  #endif
@@ -1529,7 +1528,7 @@ index 794ec0b..80f301c 100644
  static inline bool fd6818_am_on(const fd6818_t *dev)
  {
  #if CONFIG_AM_RX
-@@ -242,7 +254,7 @@ static inline bool fd6818_am_on(const fd6818_t *dev)
+@@ -242,7 +253,7 @@ static inline bool fd6818_am_on(const fd6818_t *dev)
  // 1 to 9 dB above it takes the gain down one entry; 10 dB or more takes it down at once by the excess less 8 dB. A
  // reading 6 dB or more below it raises the gain one entry per reading once FD6818_AGC_HOLD readings have passed since
  // the last cut or the last reading 6 dB under or above. A steady station settles 0-7 dB under the target (0x67
