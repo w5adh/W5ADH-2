@@ -1038,13 +1038,15 @@ new file mode 100644
 index 0000000..396465f
 --- /dev/null
 +++ b/boards/dm36/board.mk
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,12 @@
 +# SPDX-License-Identifier: MIT
 +# Copyright (c) 2026 The RadioFoundry Authors
 +# Board wiring and layout: docs/spec/hardware-dm36.md.
 +include boards/dm32/board.mk
 +BOARD_DIRS := boards/dm36 $(BOARD_DIRS)
 +MCU_DEFS += -DBOARD_EXTERNAL_DESCRIPTOR -Iboards/dm36 -Iboards/dm32
++# Capsule: no RAM for the message history's index; messages received stay in RAM
++MCU_DEFS += -DCAPSULE_MSGLOG=0
 +LDSCRIPT := boards/dm36/memory.ld
 +# Preserve the 48 KiB stock bootloader (hardware-dm36.md 2).
 +APP_BASE := 0x0300C000
