@@ -105,7 +105,7 @@ jobs:
           sh tools/bootstrap_newlib.sh
 
       - name: Build firmware
-        run: python3 tools/build_current.py --jobs 4
+        run: python3 tools/build_current.py --jobs 4 --with satellite
 
       - name: Package the image
         run: |
