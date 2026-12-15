@@ -7270,7 +7270,13 @@ static const int16_t v_night[] = { 0, UI_STYLE_CUSTOM + 1, UI_STYLE_BUBBLE + 1, 
 	UI_STYLE_DARK + 1, UI_STYLE_PURPLE + 1, UI_STYLE_BLUE + 1, UI_STYLE_GRAY + 1, UI_STYLE_GREEN + 1,
 	UI_STYLE_LIGHT_BLUE + 1, UI_STYLE_RWB + 1, UI_STYLE_OKLAHOMA + 1, UI_STYLE_MATRIX + 1, UI_STYLE_REDLINE + 1,
 	UI_STYLE_MONO + 1, UI_STYLE_DRIVE_DARK + 1, UI_STYLE_DRIVE_LIGHT + 1 };
-static const tr_id_t n_night[] = { TRN(VALUE_OFF, "Off"), TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"),
+// Auto Night Style: Off, Drive Day/Night (the default: both Drive styles, by the sun), or a style for the night
+static const int16_t v_auto[] = { 0, UI_NIGHT_DRIVE, UI_STYLE_CUSTOM + 1, UI_STYLE_BUBBLE + 1, UI_STYLE_OLIVE + 1, UI_STYLE_NAVY + 1,
+	UI_STYLE_DARK + 1, UI_STYLE_PURPLE + 1, UI_STYLE_BLUE + 1, UI_STYLE_GRAY + 1, UI_STYLE_GREEN + 1,
+	UI_STYLE_LIGHT_BLUE + 1, UI_STYLE_RWB + 1, UI_STYLE_OKLAHOMA + 1, UI_STYLE_MATRIX + 1, UI_STYLE_REDLINE + 1,
+	UI_STYLE_MONO + 1, UI_STYLE_DRIVE_DARK + 1, UI_STYLE_DRIVE_LIGHT + 1 };
+static const tr_id_t n_auto[] = { TRN(VALUE_OFF, "Off"),
+	TRX(SET_VALUE_NIGHT_DRIVE, "Drive Day/Night"), TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"),
 	TRX(SET_VALUE_STYLE_BUBBLE, "Tan"), TRX(SET_VALUE_STYLE_OLIVE, "Olive"), TRX(SET_VALUE_STYLE_NAVY, "Navy"),
 	TRX(SET_VALUE_STYLE_DARK, "Dark"), TRX(SET_VALUE_STYLE_PURPLE, "Purple"), TRX(SET_VALUE_STYLE_BLUE, "Blue"),
 	TRX(SET_VALUE_STYLE_GRAY, "Gray"), TRX(SET_VALUE_STYLE_GREEN, "Green"), TRX(SET_VALUE_STYLE_LIGHT_BLUE, "Light Blue"),
@@ -7552,7 +7558,7 @@ static const set_item_t s_display[] = {
 #if CONFIG_UI_COLOR && CONFIG_THEME_BUBBLE	// after the rows that were there before it, so they keep their places
 	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "bubble look rounded", UI_SET_STYLE, v_style, n_style),
 	LIST(TRN(SET_LABEL_NIGHT_STYLE, "Auto Night Style"), "night dark sunset evening dim", UI_SET_NIGHT_STYLE,
-		v_night, n_night),
+		v_auto, n_auto),
 	LIST(TRN(SET_LABEL_ZONE_STYLE, "Zone style"), "zone color look own", UI_SET_ZONE_STYLE, v_night, n_zone_style),
 	ACTION(TRN(SET_LABEL_ZONE_STYLES_RESET, "Reset all zone styles"), "zone styles same clear", SA_ZONE_STYLES_RESET),
 	TOGGLE(TRN(SET_LABEL_SIGNAL_REPORT, "Signal report"), "strength rssi s-meter after call", UI_SET_SIGNAL_REPORT),

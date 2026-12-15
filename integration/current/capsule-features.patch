@@ -167,21 +167,41 @@ index 7a42116..37cf3ef 100644
  void radio_req_vfo_tx(uint32_t hz);		// the VFO's TX frequency (split), 0 = simplex; in the VFO only
  // Copy to VFO: what is in effect on the channel now (temporary changes too) becomes the VFO's own settings and the VFO
 diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
-index 87903b9..7839b37 100644
+index 87903b9..7167e77 100644
 --- a/core/radio/radio_sm.c
 +++ b/core/radio/radio_sm.c
-@@ -10360,6 +10360,10 @@ static void monitor_close_audio(radio_sm_t *sm)
+@@ -10223,13 +10223,17 @@ static void monitor_audio(radio_sm_t *sm, bool on)
+ 	board.radio->audio(on && !bcast);
+ }
+ 
++// The receiver's filter for the frequencies Frequency Scan and the band scope tune: 12.5 kHz, but 25 kHz while the band
++// scope's steps are 25 kHz or more apart, so a signal between two of them still shows
++static uint8_t monitor_bw = RADIO_BW_12K5;
++
+ static bool monitor_tune_profile(radio_sm_t *sm, uint32_t hz, const monitor_probe_t *profile)
+ {
+ #if CONFIG_DMR_TRUNK
+ 	auto_t3_stop(sm);
+ #endif
+ 	dmr_end(sm); // each probe starts with a new receiver, never the preceding decoder's view
+-	sm->view.ch = (channel_t){ .rx_hz = hz, .tx_hz = hz, .bw = RADIO_BW_12K5,
++	sm->view.ch = (channel_t){ .rx_hz = hz, .tx_hz = hz, .bw = monitor_bw,
+ 		.mode = profile ? profile->channel_mode : RADIO_MODE_FM, .rx_only = true,
+ 		.vfo_digital = CODEPLUG_MONITOR_PROBE | (profile ? profile->variant : 0),
+ 		.no_beep = true };
+@@ -10360,6 +10364,11 @@ static void monitor_close_audio(radio_sm_t *sm)
  
  static bool monitor_stop(radio_sm_t *sm, uint32_t now_ms)
  {
 +#if CONFIG_BAND_SCOPE
 +	sm->scope_on = false;
 +	sm->view.scope.on = false;
++	monitor_bw = RADIO_BW_12K5;
 +#endif
  	monitor_close_audio(sm);
  	sm->monitor_clock = now_ms;
  	bool ok = mc_session_stop(&sm->monitor_session, &monitor_ops, sm);
-@@ -10593,6 +10597,80 @@ static uint8_t monitor_evidence(radio_sm_t *sm, const radio_status_t *st, uint32
+@@ -10593,6 +10602,81 @@ static uint8_t monitor_evidence(radio_sm_t *sm, const radio_status_t *st, uint32
  	return MC_UNKNOWN;
  }
  
@@ -232,6 +252,7 @@ index 87903b9..7839b37 100644
 +	}
 +	v->lo_hz = (uint32_t)lo;
 +	v->step_hz = arg2 & 0xFFFFFFu;
++	monitor_bw = v->step_hz >= 25000u ? RADIO_BW_25K : RADIO_BW_12K5;
 +	v->n = n;
 +	v->pos = 0;
 +	v->on = true;
@@ -262,7 +283,7 @@ index 87903b9..7839b37 100644
  static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
  {
  	struct mc_session *session = &sm->monitor_session;
-@@ -11104,6 +11182,12 @@ static void cw_tool_tick(radio_sm_t *sm, uint32_t now_ms)
+@@ -11104,6 +11188,12 @@ static void cw_tool_tick(radio_sm_t *sm, uint32_t now_ms)
  void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
  {
  #if CONFIG_MONITOR_SCAN
@@ -275,7 +296,7 @@ index 87903b9..7839b37 100644
  	if (req->type == RREQ_MONITOR_SCAN) {
  		monitor_command(sm, req->arg, now_ms);
  		return;
-@@ -12708,6 +12792,12 @@ void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms)
+@@ -12708,6 +12798,12 @@ void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms)
  {
  #if CONFIG_MONITOR_SCAN
  	if (sm->monitor_session.owns_rx) {
@@ -341,7 +362,7 @@ index b256f6e..de04197 100644
  void radio_req_monitor_held_up(void) { post(RREQ_MONITOR, 2, pdMS_TO_TICKS(50)); }
  void radio_req_power(int8_t dir) { post(RREQ_POWER, dir, 0); }
 diff --git a/core/settings/settings.c b/core/settings/settings.c
-index fd7ba7f..1dde9d3 100644
+index fd7ba7f..4946429 100644
 --- a/core/settings/settings.c
 +++ b/core/settings/settings.c
 @@ -29,7 +29,7 @@ _Static_assert(SETTINGS_PAGES <= SETTINGS_PAGES_MAX, "settings_t outgrew its pag
@@ -353,6 +374,14 @@ index fd7ba7f..1dde9d3 100644
  
  static settings_t live;			// under the quick lock
  static settings_t saved;		// what the newest record holds (or the defaults)
+@@ -68,6 +68,7 @@ void settings_defaults(settings_t *s)
+ 	s->vfo2_cc = 1;
+ 	s->vfo2_ts = 1;
+ 	s->satellite_index = SETTINGS_UNSET8;
++	s->night_style = 254;		// Capsule: Auto Night Style "Drive Day/Night" (UI_NIGHT_DRIVE)
+ 	s->power_levels = board.power_count;
+ }
+ 
 diff --git a/core/settings/settings.h b/core/settings/settings.h
 index 8075d25..9796c27 100644
 --- a/core/settings/settings.h
@@ -952,7 +981,7 @@ index e22b688..5056274 100644
  #if CONFIG_UI_COLOR
  		ui_theme_set((uint8_t)ui_svc_setting_get(UI_SET_THEME));
 diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
-index d981fa7..c7964af 100644
+index d981fa7..e2406f2 100644
 --- a/core/ui/ui_app.c
 +++ b/core/ui/ui_app.c
 @@ -18,6 +18,7 @@
@@ -1133,7 +1162,7 @@ index d981fa7..c7964af 100644
  		banner_open();
  		return;
  	}
-@@ -3398,6 +3464,377 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
+@@ -3398,6 +3464,381 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
  }
  #endif
  
@@ -1228,10 +1257,14 @@ index d981fa7..c7964af 100644
 +	int32_t style = ui_svc_setting_get(UI_SET_CLASSIC_STYLE), night = ui_svc_setting_get(UI_SET_NIGHT_STYLE);
 +	if (!zs_known)
 +		zone_style_check();
++	if (night == UI_NIGHT_DRIVE && night_now == 1)
++		return UI_STYLE_CUSTOM_DRIVE_DARK;	// Drive Day/Night: the night half, over a zone's own style too
 +	if (night > 0 && night <= UI_STYLE_COUNT && night_now == 1)
 +		style = night - 1;
 +	else if (zs_style > 0 && zs_style <= UI_STYLE_COUNT)
 +		style = zs_style - 1;
++	else if (night == UI_NIGHT_DRIVE && night_now == 0)
++		style = UI_STYLE_CUSTOM_DRIVE_LIGHT;	// Drive Day/Night by day, once the GPS has given the sun's place; before that the Visual style
 +	return (uint8_t)style;
 +}
 +
@@ -1511,7 +1544,7 @@ index d981fa7..c7964af 100644
  bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  {
  	static uint32_t serial_seen;
-@@ -3420,6 +3857,13 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+@@ -3420,6 +3861,13 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  #endif
  	ui_svc_poll();
  	ui_svc_keys_poll();
@@ -1525,7 +1558,7 @@ index d981fa7..c7964af 100644
  #if CONFIG_ZONE_EDIT
  	ui_svc_zone_poll();
  #endif
-@@ -3674,6 +4118,10 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+@@ -3674,6 +4122,10 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  			if ((ui_svc_features() & UI_FEAT_GPS) && ui_svc_setting_get(UI_SET_GPS) != 0)
  				ui_st.gps_status = ui_svc_position(&pos) && pos.fix ? UI_GPS_FIX : UI_GPS_SEARCHING;
  		}
@@ -1562,7 +1595,7 @@ index 7c74eec..e7cb110 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index d057f4b..d2a7060 100644
+index d057f4b..d866627 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
 @@ -112,14 +112,16 @@ void item_num_set(ui_item_t *it, uint16_t n)
@@ -2291,7 +2324,7 @@ index d057f4b..d2a7060 100644
 +// Tools > Band scope: the receiver sweeps RADIO_SCOPE_BINS frequencies around the channel's (the radio core's
 +// radio_req_scope), the bars show the last level at each, the waterfall below the passes as they come. Up and down
 +// move by a quarter of the span, left and right (or 1-4) zoom, OK goes to the strongest in the VFO
-+static const uint32_t scope_steps[] = { 5000u, 12500u, 25000u, 100000u };	// per bin: 240 kHz .. 4.8 MHz wide
++static const uint32_t scope_steps[] = { 5000u, 12500u, 25000u, 50000u, 100000u };	// per bin: 240 kHz .. 4.8 MHz wide
 +static uint8_t scope_wf[UI_SCOPE_WF_ROWS][RADIO_SCOPE_BINS / 2];
 +static int8_t scope_hold[RADIO_SCOPE_BINS];
 +static struct {
@@ -2318,7 +2351,7 @@ index d057f4b..d2a7060 100644
 +{
 +	const radio_view_t *v = ui_view();
 +	sco.center = v->ch.rx_hz ? v->ch.rx_hz : 146520000u;
-+	sco.span = 1;
++	sco.span = 2;	// 1.2 MHz
 +	sco.tuning = false;
 +	scope_restart();
 +}
@@ -2399,7 +2432,7 @@ index d057f4b..d2a7060 100644
 +		return true;
 +	}
 +	default:
-+		if (ev->action >= ACT_DIGIT_1 && ev->action <= ACT_DIGIT_4) {
++		if (ev->action >= ACT_DIGIT_1 && ev->action <= ACT_DIGIT_5) {
 +			sco.span = (uint8_t)(ev->action - ACT_DIGIT_1);
 +			scope_restart();
 +			return true;
@@ -2436,7 +2469,7 @@ index d057f4b..d2a7060 100644
  static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_VALUE_STYLE_CLASSIC, "RadioFoundry"),
  	TRN(SET_VALUE_STYLE_CENTERED, "Centered Home"), TRX(SET_VALUE_STYLE_FACTORY, "Factory Classic"),
  	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
-@@ -9071,7 +9820,36 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
+@@ -9071,7 +9820,43 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
  	TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
@@ -2450,7 +2483,14 @@ index d057f4b..d2a7060 100644
 +	UI_STYLE_CUSTOM_GRAY + 1, UI_STYLE_CUSTOM_GREEN + 1, UI_STYLE_CUSTOM_SKY + 1, UI_STYLE_CUSTOM_RWB + 1,
 +	UI_STYLE_CUSTOM_OU + 1, UI_STYLE_CUSTOM_MATRIX + 1, UI_STYLE_CUSTOM_REDLINE + 1,
 +	UI_STYLE_CUSTOM_MONO + 1, UI_STYLE_CUSTOM_DRIVE_DARK + 1, UI_STYLE_CUSTOM_DRIVE_LIGHT + 1 };
-+static const tr_id_t n_night[] = { TRN(VALUE_OFF, "Off"),
++// Auto Night Style: Off, Drive Day/Night (the default: both Drive styles, by the sun), or a style for the night
++static const int16_t v_auto[] = { 0, UI_NIGHT_DRIVE, UI_STYLE_CUSTOM + 1, UI_STYLE_CUSTOM_TAN + 1, UI_STYLE_CUSTOM_OLIVE + 1,
++	UI_STYLE_CUSTOM_NAVY + 1, UI_STYLE_CUSTOM_DARK + 1, UI_STYLE_CUSTOM_PURPLE + 1, UI_STYLE_CUSTOM_BLUE + 1,
++	UI_STYLE_CUSTOM_GRAY + 1, UI_STYLE_CUSTOM_GREEN + 1, UI_STYLE_CUSTOM_SKY + 1, UI_STYLE_CUSTOM_RWB + 1,
++	UI_STYLE_CUSTOM_OU + 1, UI_STYLE_CUSTOM_MATRIX + 1, UI_STYLE_CUSTOM_REDLINE + 1,
++	UI_STYLE_CUSTOM_MONO + 1, UI_STYLE_CUSTOM_DRIVE_DARK + 1, UI_STYLE_CUSTOM_DRIVE_LIGHT + 1 };
++static const tr_id_t n_auto[] = { TRN(VALUE_OFF, "Off"),
++	TRX(SET_VALUE_NIGHT_DRIVE, "Drive Day/Night"),
 +	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_OLIVE, "Olive"), TRX(SET_VALUE_STYLE_CUSTOM_NAVY, "Navy"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_DARK, "Dark"), TRX(SET_VALUE_STYLE_CUSTOM_PURPLE, "Purple"),
@@ -2474,12 +2514,12 @@ index d057f4b..d2a7060 100644
  #endif
  static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
  	UI_THEME_BLACK_ORANGE };
-@@ -9392,6 +10170,14 @@ static const set_item_t s_display[] = {
+@@ -9392,6 +10177,14 @@ static const set_item_t s_display[] = {
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home estilo", UI_SET_CLASSIC_STYLE,
  		v_style, n_style),
 +	LIST(TRN(SET_LABEL_NIGHT_STYLE, "Auto Night Style"), "night dark sunset evening dim", UI_SET_NIGHT_STYLE,
-+		v_night, n_night),
++		v_auto, n_auto),
 +	LIST(TRN(SET_LABEL_ZONE_STYLE, "Zone style"), "zone color look own", UI_SET_ZONE_STYLE, v_night, n_zone_style),
 +	ACTION(TRN(SET_LABEL_ZONE_STYLES_RESET, "Reset all zone styles"), "zone styles same clear", SA_ZONE_STYLES_RESET),
 +#endif
@@ -2489,7 +2529,7 @@ index d057f4b..d2a7060 100644
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
  	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
-@@ -9592,6 +10378,7 @@ static const set_item_t s_keys[] = {
+@@ -9592,6 +10385,7 @@ static const set_item_t s_keys[] = {
  };
  static const set_item_t s_my_radio[] = {
  	ACTION(TRN(SET_ROW_DMR_ID_NAME_SPLASH, "DMR ID, name, splash"), "callsign boot inicio arranque", SA_MY_RADIO),
@@ -2497,7 +2537,7 @@ index d057f4b..d2a7060 100644
  #if CONFIG_STARTUP_PIN
  	ACTION(TRN(PIN_MENU_CHANGE, "Set or change startup PIN"), "password security", SA_PIN_CHANGE),
  	ACTION(TRN(PIN_MENU_REMOVE, "Remove startup PIN"), "password security", SA_PIN_REMOVE),
-@@ -10226,6 +11013,14 @@ static void group_select(uint16_t i, bool hold)
+@@ -10226,6 +11020,14 @@ static void group_select(uint16_t i, bool hold)
  		case SA_DIAG: ui_push(SCR_DIAG, 0); break;
  #endif
  		case SA_FIRMWARE: ui_push(SCR_ABOUT, 0); break;
@@ -2512,7 +2552,7 @@ index d057f4b..d2a7060 100644
  		case SA_CODEPLUG: ui_push(SCR_INFO, INFO_CODEPLUG); break;
  		case SA_MY_RADIO: ui_push(SCR_DMR_ID, 0); break;
  #if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
-@@ -10243,6 +11038,7 @@ static void group_select(uint16_t i, bool hold)
+@@ -10243,6 +11045,7 @@ static void group_select(uint16_t i, bool hold)
  		case SA_PIN_CPS_SETUP: ui_pin_menu(UI_PIN_PROGRAMMING_SETUP); break;
  		case SA_PIN_CPS_ACCESS: ui_pin_menu(UI_PIN_PROGRAMMING_ACCESS); break;
  #endif
@@ -2520,7 +2560,7 @@ index d057f4b..d2a7060 100644
  		case SA_RESET: ui_push(SCR_CONFIRM, 0); break;
  		case SA_LANGUAGE: ui_push(SCR_LANGUAGE, 0); break;
  #if CONFIG_DMR_PRIVACY && CONFIG_CHANNEL_EDIT
-@@ -11043,6 +11839,14 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+@@ -11043,6 +11846,14 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
  	[SCR_MESSAGES] = &messages_screen, [SCR_MESSAGE] = &message_screen, [SCR_COMPOSE] = &compose_screen,
  	[SCR_MESSAGE_READ] = &message_read_screen,
  	[SCR_RECENT] = &recent_screen, [SCR_ZONES] = &channels_screen, [SCR_ZONE] = &zone_screen,
@@ -2603,7 +2643,7 @@ index 81073bd..8116374 100644
  #define UI_RECENT_MAX	12
  typedef struct {
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index 8185181..a675c5b 100644
+index 8185181..0a4d0dd 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
 @@ -63,6 +63,14 @@ static void custom_palette(void);
@@ -2792,7 +2832,7 @@ index 8185181..a675c5b 100644
 +		cu_bar(&ui_st, TR(SCOPE_TUNE, "TUNE"), "", TR(SCOPE_BACK, "BACK"));
 +#endif
 +	} else {
-+		ui_draw_hint(TR(SCOPE_HINT, "OK tune peak  Up/Dn move  1-4 zoom"), false);
++		ui_draw_hint(TR(SCOPE_HINT, "OK tune peak  Up/Dn move  1-5 zoom"), false);
 +	}
 +	ui_draw_banner(&ui_st);
 +}
@@ -2929,10 +2969,10 @@ index 38086d4..33a8509 100644
  #if CONFIG_UI_KAWAII
  void ui_custom_cells(bool on);	// Custom styles: the stock-layout pages draw in the style's font
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 5cb4d6b..c13c940 100644
+index 5cb4d6b..e6db5e5 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
-@@ -513,11 +513,19 @@ typedef enum {
+@@ -513,12 +513,23 @@ typedef enum {
  	UI_SET_DIGITAL_BASS, UI_SET_DIGITAL_TREBLE,
  	UI_SET_DSTAR_TX_EQ,
  	UI_SET_POS_YSF_CALLS,
@@ -2950,9 +2990,13 @@ index 5cb4d6b..c13c940 100644
 +	UI_STYLE_CUSTOM_DRIVE_DARK,	// Capsule Drive Night: in-car dashboard colours on black (shown as "Drive Night")
 +	UI_STYLE_CUSTOM_DRIVE_LIGHT,	// Capsule Drive Day: the same on a pale screen, white bubbles (shown as "Drive Day")
  	UI_STYLE_COUNT };
++// Capsule Auto Night Style's "Drive Day/Night": Drive Day from sunrise, Drive Night from sunset (the default; stored as is)
++#define UI_NIGHT_DRIVE	254
++
  
  // UI_SET_ACCENT values: the theme's own highlight (blue), or one of seven. Color displays only
-@@ -610,5 +618,37 @@ void ui_svc_keys_poll(void);
+ enum {
+@@ -610,5 +621,37 @@ void ui_svc_keys_poll(void);
  uint8_t ui_svc_home_key(uint8_t action, uint8_t gesture, bool home);
  // Settings > Keys: value may go in the setting id's slot (a home key's role can't hold Monitor or Tone burst)
  bool ui_svc_key_offered(uint8_t id, int32_t value);
@@ -2991,7 +3035,7 @@ index 5cb4d6b..c13c940 100644
  
  #endif
 diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
-index 2db1d81..05d6244 100644
+index 2db1d81..fba429f 100644
 --- a/core/ui/ui_svc_storage.c
 +++ b/core/ui/ui_svc_storage.c
 @@ -24,6 +24,7 @@
@@ -3008,7 +3052,7 @@ index 2db1d81..05d6244 100644
  		return st.home_name_first == 1;
 +	case UI_SET_NIGHT_STYLE:
 +		settings_read(&st);
-+		return st.night_style <= UI_STYLE_COUNT ? st.night_style : 0;
++		return st.night_style <= UI_STYLE_COUNT || st.night_style == UI_NIGHT_DRIVE ? st.night_style : 0;
  #endif
 +	case UI_SET_SIGNAL_REPORT:
 +		settings_read(&st);
@@ -3030,7 +3074,7 @@ index 2db1d81..05d6244 100644
  		return true;
 +	case UI_SET_NIGHT_STYLE:
 +		st = settings_begin();
-+		st->night_style = value > 0 && value <= UI_STYLE_COUNT ? (uint8_t)value : 0;
++		st->night_style = (value > 0 && value <= UI_STYLE_COUNT) || value == UI_NIGHT_DRIVE ? (uint8_t)value : 0;
 +		settings_end(hal_millis());
 +		return true;
  #endif

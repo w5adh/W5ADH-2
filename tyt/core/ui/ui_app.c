@@ -2972,12 +2972,16 @@ uint8_t ui_style_effective(void)
 	int32_t style = ui_svc_setting_get(UI_SET_STYLE), night = ui_svc_setting_get(UI_SET_NIGHT_STYLE);
 	if (!zs_known)
 		zone_style_check();
-	if (style == UI_STYLE_STANDARD)
-		return (uint8_t)style;	// Standard keeps its own look all day and in every zone
+	if (style == UI_STYLE_STANDARD && night != UI_NIGHT_DRIVE)
+		return (uint8_t)style;	// Standard keeps its own look all day and in every zone (Drive Day/Night aside)
+	if (night == UI_NIGHT_DRIVE && night_now == 1)
+		return UI_STYLE_DRIVE_DARK;	// Drive Day/Night: the night half, over a zone's own style too
 	if (night > 0 && night <= UI_STYLE_COUNT && night_now == 1)
 		style = night - 1;
 	else if (zs_style > 0 && zs_style <= UI_STYLE_COUNT)
 		style = zs_style - 1;
+	else if (night == UI_NIGHT_DRIVE && night_now == 0)
+		style = UI_STYLE_DRIVE_LIGHT;	// Drive Day/Night by day, once the GPS has given the sun's place; before that the Visual style
 	return (uint8_t)style;
 }
 
