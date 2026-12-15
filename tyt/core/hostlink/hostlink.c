@@ -52,6 +52,8 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+void ui_svc_restricted_cps(void);	// ui/ui_svc_storage.c (Capsule Restricted Mode)
+
 #define HOSTLINK_TASK_PRIORITY	3	// with input and USB; above the UI (core/app/app.c task table)
 #ifdef HOSTLINK_TASK_STACK
 // the board's (board.mk), for a deeper chain on its platform
@@ -524,6 +526,8 @@ static size_t dispatch_main(const uint8_t *buf, size_t len, uint32_t now, bool n
 		if ((mode == HOSTLINK_IDLE) && (cps_answered_fn != NULL)) {
 			cps_answered_at_entry = cps_answered_fn();
 		}
+		if (mode != HOSTLINK_CPS)
+			ui_svc_restricted_cps();	// Capsule: a computer on the cable is the way out of a forgotten PIN
 		mode = HOSTLINK_CPS;
 		cps_handler(buf, len, now);
 	}

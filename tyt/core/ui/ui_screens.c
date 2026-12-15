@@ -134,6 +134,10 @@ static const bub_pal_t bub_pal[UI_STYLE_COUNT] = {
 	[UI_STYLE_REDLINE]	= { BLK, RGB565(240, 40, 40), BLK, RGB565(240, 40, 40), RGB565(240, 40, 40), RGB565(240, 40, 40), BLK, 0 },
 	// the picked row's black outline: a hair off black, since 0 means none
 	[UI_STYLE_MONO]		= { BLK, WHT, BLK, WHT, WHT, WHT, BLK, RGB565(8, 8, 8) },
+	// Capsule Drive: in-car dashboard colours, blue selection with white text
+	[UI_STYLE_DRIVE_DARK]	= { BLK, WHT, RGB565(44, 44, 46), WHT, 0, RGB565(10, 132, 255), WHT, 0 },
+	[UI_STYLE_DRIVE_LIGHT]	= { RGB565(242, 242, 247), RGB565(17, 17, 20), WHT, RGB565(17, 17, 20), RGB565(209, 209, 214),
+				    RGB565(0, 122, 255), WHT, 0 },
 };
 
 #define BUB	(&bub_pal[ui_style < UI_STYLE_COUNT ? ui_style : UI_STYLE_BUBBLE])
@@ -184,6 +188,17 @@ static void bubble_colors(void)
 		ui_col.pill_fg = ui_col.pill_dark_fg = BLK;
 		ui_col.idle_fg = p->fg;
 		ui_col.strip_warn = RGB565(128, 56, 16);
+		if (ui_style == UI_STYLE_DRIVE_DARK || ui_style == UI_STYLE_DRIVE_LIGHT) {
+			bool day = ui_style == UI_STYLE_DRIVE_LIGHT;
+			ui_col.rx = day ? RGB565(40, 180, 80) : RGB565(48, 209, 88);
+			ui_col.tx = day ? RGB565(255, 59, 48) : RGB565(255, 69, 58);
+			ui_col.warn = day ? RGB565(255, 149, 0) : RGB565(255, 159, 10);
+			ui_col.priv = p->focus;
+			ui_col.dim = day ? RGB565(110, 110, 115) : RGB565(142, 142, 147);
+			ui_col.line = day ? RGB565(199, 199, 204) : RGB565(84, 84, 88);
+			ui_col.hint_bg = day ? WHT : RGB565(28, 28, 30);
+			ui_col.idle = day ? RGB565(209, 209, 214) : RGB565(72, 72, 74);
+		}
 	}
 	ui_col.focus = p->focus;
 	ui_col.focus_fg = p->ftext;
@@ -206,6 +221,34 @@ color_t ui_bubble_rx_name(void)
 #endif
 
 #if CONFIG_THEME_BUBBLE
+// Capsule transmit timer ring (Settings > Display): the bubble's edge, from its top middle clockwise, red for the time
+// left of the time-out and dim for the time gone; corners round with radius r. 2-pixel dots, one per pixel of the path
+static void tx_ring(int x, int y, int w, int h, int r, const radio_view_t *v)
+{
+	static const uint8_t qc[9] = { 255, 250, 236, 212, 181, 142, 98, 50, 0 };	// cos of 0..90 degrees in 8 steps
+	const int k = 2;
+	int run_h = w - 2 * r, run_v = h - 2 * r, arc = (r * 314 + 100) / 200;
+	if (run_h < 0 || run_v < 0 || arc < 1)
+		return;
+	int total = 2 * run_h + 2 * run_v + 4 * arc;
+	uint32_t ms = (uint32_t)v->tot_s * 1000u;
+	int gone = v->tx_elapsed_ms >= ms ? total : (int)((uint64_t)v->tx_elapsed_ms * (uint32_t)total / ms);
+	int rr = r - 1, x0 = x + r, x1 = x + w - r - 1, y0 = y + r, y1 = y + h - r - 1;
+	color_t on = ui_col.tx, off = ui_col.line;
+	for (int p = 0; p < total; p++) {
+		int q = (p + run_h / 2) % total, px, py;
+		if (q < run_h) { px = x0 + q; py = y + 1; }
+		else if ((q -= run_h) < arc) { int i = q * 8 / arc; px = x1 + qc[8 - i] * rr / 255; py = y0 - qc[i] * rr / 255; }
+		else if ((q -= arc) < run_v) { px = x + w - 2; py = y0 + q; }
+		else if ((q -= run_v) < arc) { int i = q * 8 / arc; px = x1 + qc[i] * rr / 255; py = y1 + qc[8 - i] * rr / 255; }
+		else if ((q -= arc) < run_h) { px = x1 - q; py = y + h - 2; }
+		else if ((q -= run_h) < arc) { int i = q * 8 / arc; px = x0 - qc[8 - i] * rr / 255; py = y1 + qc[i] * rr / 255; }
+		else if ((q -= arc) < run_v) { px = x + 1; py = y1 - q; }
+		else { q -= run_v; int i = q * 8 / arc; px = x0 - qc[i] * rr / 255; py = y0 - qc[8 - i] * rr / 255; }
+		gfx_fill(px - k / 2, py - k / 2, k, k, p < gone ? off : on);
+	}
+}
+
 // A box's contents drawn on the style's bubble: the colors for text on it, the drawing area inside its padding.
 // bubble_end puts the screen's colors and area back
 static ui_colors_t bub_saved;
@@ -2334,6 +2377,35 @@ static int call_line(const font_t *f, int y, const char *text, color_t c)
 // Receiving and Transmitting: the call takes the screen below the status strip
 static void fit_end(const font_t *f, const char *s, int max_w, char *out, size_t len);
 
+// Capsule transmit timer ring on the DMR call page: a circle at the right of the state word that empties clockwise
+// from the top as the time-out comes, the seconds left in it
+static void tx_ring_circle(int cx, int cy, int r, const radio_view_t *v)
+{
+	static const uint8_t qs[17] = { 0, 25, 50, 74, 98, 121, 142, 162, 181, 198, 213, 226, 236, 245, 251, 254, 255 };
+	uint32_t ms = (uint32_t)v->tot_s * 1000u;
+	int steps = 64, gone = v->tx_elapsed_ms >= ms ? steps : (int)((uint64_t)v->tx_elapsed_ms * (uint32_t)steps / ms);
+	for (int t = 0; t < 2; t++)
+		for (int i = 0; i < steps; i++) {
+			int q = i / 16, j = i % 16;	// quadrant, step in it; clockwise from 12 o'clock
+			int sn = qs[j], cs = qs[16 - j], dx, dy;
+			switch (q) {
+			case 0: dx = sn; dy = -cs; break;
+			case 1: dx = cs; dy = sn; break;
+			case 2: dx = -sn; dy = cs; break;
+			default: dx = -cs; dy = -sn; break;
+			}
+			int rr = r - t;
+			gfx_fill(cx + dx * rr / 255 - 1, cy + dy * rr / 255 - 1, 2, 2, i < gone ? ui_col.line : ui_col.tx);
+		}
+	char sec[8];
+	sbuf_t b;
+	sb_init(&b, sec, sizeof sec);
+	uint32_t el = v->tx_elapsed_ms / 1000u;
+	sb_u32(&b, el < v->tot_s ? v->tot_s - el : 0, 1);
+	const font_t *f = ui_layout.small;
+	gfx_text(f, cx - gfx_text_width(f, sec) / 2, cy - f->h / 2, sec, ui_col.fg);
+}
+
 static void draw_dmr_call(const radio_view_t *v, const ui_state_t *s)
 {
 	const ui_layout_t *L = &ui_layout;
@@ -2372,6 +2444,11 @@ static void draw_dmr_call(const radio_view_t *v, const ui_state_t *s)
 		const font_t *big = gfx_text_width(L->large, word) <= w ? L->large : L->medium;
 		gfx_text_fit(big, word, w, buf, sizeof buf);	// a translation too wide even for the medium font
 		gfx_text(big, 0, y, buf, ui_col.tx);
+		if (s->tx_ring && v->tot_s) {
+			int r = big->h / 2 + 4;
+			if (gfx_text_width(big, buf) + 2 * r + 4 <= w)
+				tx_ring_circle(w - r - 2, y + big->h / 2 + 2, r, v);
+		}
 		y += big->h + 2;
 		// The target with its name, else its short form: a talkgroup's number, a private contact's name
 		sb_init(&b, buf, sizeof buf);
@@ -2929,6 +3006,8 @@ static const char *home_hint(const radio_view_t *v, const ui_state_t *s)
 		return deny_action(v);
 	if (s->entry)
 		return TR(FREQ_HINT_ENTRY, "OK tune  Back delete");
+	if (s->restricted)
+		return TR(RESTRICTED_HINT, TEXT_ALT_OPEN "Restricted: OK Favorites" TEXT_ALT_NEXT "Restricted" TEXT_ALT_CLOSE);
 	if (s->locked)
 		return TR(LOCK_HINT_HOLD_STAR, TEXT_ALT_OPEN "Keys locked: hold * to unlock"
 			TEXT_ALT_NEXT "Locked: hold * to unlock" TEXT_ALT_CLOSE);
@@ -3023,122 +3102,8 @@ static void draw_home_large(const radio_view_t *v, const ui_state_t *s)
 	gfx_text(f, 0, y, fit, v->state == RS_TX ? ui_col.tx : v->state == RS_RX ? ui_col.rx : ui_col.fg);
 }
 
-// ======================= Capsule big clock =======================
-// Home a minute untouched (ui_big_clock, Settings > Display > Big clock): the GPS time moved by Clock offset in the
-// largest face, the date, the last call in the Logbook; the channel in the hint row
-
-// The local time and date from the GPS: t "6:35" (12-hour, ampm "AM") or "18:35", date "MON NOV 23"; false: no GPS
-// time yet
-static bool clock_text(char *t, size_t tn, char *ampm, size_t an, char *date, size_t dn)
-{
-	static const char *const days[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
-	static const char *const months[] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT",
-		"NOV", "DEC" };
-	static const uint8_t mdays[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-	static const uint8_t tk[] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
-	ui_position_t pos;
-	ampm[0] = 0;
-	if (!ui_svc_position(&pos) || !pos.fix || pos.utc_hms == 0xFFFFFFFFu || pos.utc_date == 0u)
-		return false;
-	int hh = (int)(pos.utc_hms / 10000u) + (int)ui_svc_setting_get(UI_SET_CLOCK_OFFSET);
-	int mm = (int)(pos.utc_hms / 100u % 100u);
-	int d = (int)(pos.utc_date / 10000u), m = (int)(pos.utc_date / 100u % 100u), y = 2000 + (int)(pos.utc_date % 100u);
-	if (m < 1 || m > 12)
-		m = 1;
-	int dim = mdays[m - 1] + (m == 2 && y % 4 == 0);
-	if (hh < 0) {
-		hh += 24;
-		if (--d < 1) {
-			if (--m < 1) { m = 12; y--; }
-			d = mdays[m - 1] + (m == 2 && y % 4 == 0);
-		}
-	} else if (hh >= 24) {
-		hh -= 24;
-		if (++d > dim) { d = 1; if (++m > 12) { m = 1; y++; } }
-	}
-	int yy = m < 3 ? y - 1 : y;
-	int wd = (yy + yy / 4 - yy / 100 + yy / 400 + tk[m - 1] + d) % 7;	// the day of the week (Sakamoto)
-	sbuf_t b;
-	sb_init(&b, t, tn);
-	if (ui_svc_setting_get(UI_SET_BIG_CLOCK) == 1) {
-		str_copy(ampm, an, hh < 12 ? "AM" : "PM");
-		hh %= 12;
-		sb_u32(&b, (uint32_t)(hh == 0 ? 12 : hh), 1);
-	} else {
-		sb_u32(&b, (uint32_t)hh, 2);
-	}
-	sb_chr(&b, ':');
-	sb_u32(&b, (uint32_t)mm, 2);
-	sb_init(&b, date, dn);
-	sb_str(&b, days[wd]);
-	sb_chr(&b, ' ');
-	sb_str(&b, months[m - 1]);
-	sb_chr(&b, ' ');
-	sb_u32(&b, (uint32_t)d, 1);
-	return true;
-}
-
-static void draw_big_clock(const radio_view_t *v, const ui_state_t *s)
-{
-	static char t[12], ampm[4], date[24], last[40], ch[CODEPLUG_NAME_LEN + 1];
-	const ui_layout_t *L = &ui_layout;
-	const font_t *big = font_largest != NULL ? font_largest : L->large, *f = L->small;
-	int w = gfx_width();
-	gfx_clear(ui_col.bg);
-	ui_draw_top(v, s, NULL, NULL);
-	if (!clock_text(t, sizeof t, ampm, sizeof ampm, date, sizeof date)) {
-		str_copy(t, sizeof t, "--:--");
-		str_copy(date, sizeof date, "WAITING FOR GPS TIME");
-	}
-	int top = L->zone_y >= 0 ? L->zone_y : L->channel_y;
-	int bh = big->h + f->h + 12, dx = 0;
-	color_t fg = ui_col.fg;
-#if CONFIG_THEME_BUBBLE
-	if (ui_bubble()) {
-		bubble_begin(top, bh);	// draws 4 pixels in from here on
-		top += 2;
-		dx = 4;
-		fg = ui_col.fg;
-	}
-#endif
-	top -= dx;
-	int tw = gfx_text_width(big, t), aw = ampm[0] ? gfx_text_width(f, ampm) + 3 : 0;
-	int x = (w - tw - aw) / 2 - dx;
-	gfx_text(big, x, top + 2, t, fg);
-	if (ampm[0])
-		gfx_text(f, x + tw + 3, top + 2 + big->h - f->h, ampm, fg);
-	gfx_text(f, (w - gfx_text_width(f, date)) / 2 - dx, top + 4 + big->h, date, fg);
-#if CONFIG_THEME_BUBBLE
-	if (ui_bubble())
-		bubble_end();
-#endif
-	// The last call heard, under it
-	int y = (L->zone_y >= 0 ? L->zone_y : L->channel_y) + bh + 4;
-	const ui_logbook_t *e = ui_logbook_get(0);
-	sbuf_t b;
-	sb_init(&b, last, sizeof last);
-	if (e != NULL) {
-		sb_str(&b, e->who);
-		sb_chr(&b, ' ');
-		sb_age(&b, s->now_ms - e->ms);
-	} else {
-		sb_str(&b, "Nothing heard yet");
-	}
-	char fit[48];
-	gfx_text_fit(f, last, w - 4, fit, sizeof fit);
-	if (y + f->h <= L->hint_y)
-		gfx_text(f, (w - gfx_text_width(f, fit)) / 2, y, fit, ui_col.dim);
-	str_copy(ch, sizeof ch, v->vfo ? "VFO" : v->ch.name);
-	ui_draw_banner(s);
-	ui_draw_bottom(s, s->toast != NULL ? s->toast : ch);
-}
-
 void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 {
-	if (ui_big_clock()) {
-		draw_big_clock(v, s);
-		return;
-	}
 #if CONFIG_DUAL_WATCH
 	if (s->dual.on) {
 		ui_draw_home_dual(v, s);
@@ -3179,6 +3144,8 @@ void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 			gfx_center_band(chips, L->small->h, ui_col.bg);
 			bubble_dots(dots, v->rssi_dbm, v->state == RS_RX);
 			bubble_end();
+			if (s->tx_ring && v->state == RS_TX && v->tot_s)
+				tx_ring(0, top, gfx_width(), bottom - top, ui_bubble_r(24), v);
 			L->activity_y = bottom + 2;
 			L->activity_h = L->hint_y - L->activity_y;
 			if (L->activity_h > 0)
@@ -3678,6 +3645,8 @@ static const char *dual_hint(const radio_view_t *v, const ui_state_t *s)
 		return deny_action(v);
 	if (s->entry)
 		return TR(FREQ_HINT_ENTRY, "OK tune  Back delete");
+	if (s->restricted)
+		return TR(RESTRICTED_HINT, TEXT_ALT_OPEN "Restricted: OK Favorites" TEXT_ALT_NEXT "Restricted" TEXT_ALT_CLOSE);
 	if (s->locked)
 		return TR(LOCK_HINT_HOLD_STAR, TEXT_ALT_OPEN "Keys locked: hold * to unlock"
 			TEXT_ALT_NEXT "Locked: hold * to unlock" TEXT_ALT_CLOSE);
@@ -3805,11 +3774,89 @@ static int wrap_lines(const font_t *f, const char *t, int max_w, int max, char l
 
 // Banner: a framed box above the hint row with the title, the text and how to act on it. Title and text take a second
 // line each when they need it, so they are shown whole
+// Capsule Buddy Alert: a gold-edged card over the lower half with a star, "BUDDY ON THE AIR", the buddy and the channel
+#define BUDDY_GOLD	RGB565(255, 196, 0)
+static void star(int cx, int cy, int r, color_t c)
+{
+	// a five-pointed star, filled row by row: a row is inside where it crosses the outline an odd number of times
+	static const int8_t pt[10][2] = { { 0, -100 }, { 24, -31 }, { 95, -31 }, { 38, 12 }, { 59, 81 },
+					  { 0, 38 }, { -59, 81 }, { -38, 12 }, { -95, -31 }, { -24, -31 } };
+	for (int y = -r; y <= r; y++) {
+		int xs[10], n = 0;
+		for (int i = 0; i < 10; i++) {
+			int x0 = pt[i][0] * r, y0 = pt[i][1] * r, x1 = pt[(i + 1) % 10][0] * r, y1 = pt[(i + 1) % 10][1] * r;
+			int yy = y * 100;
+			if ((y0 <= yy && y1 > yy) || (y1 <= yy && y0 > yy))
+				xs[n++] = (x0 + (yy - y0) * (x1 - x0) / (y1 - y0)) / 100;
+		}
+		for (int i = 0; i < n; i++)
+			for (int j = i + 1; j < n; j++)
+				if (xs[j] < xs[i]) { int t = xs[i]; xs[i] = xs[j]; xs[j] = t; }
+		for (int i = 0; i + 1 < n; i += 2)
+			gfx_fill(cx + xs[i], cy + y, xs[i + 1] - xs[i] + 1, 1, c);
+	}
+}
+
+static void buddy_card(const ui_state_t *s)
+{
+	const ui_banner_t *bn = &s->banner;
+	const ui_layout_t *L = &ui_layout;
+	const font_t *sm = L->small, *big = L->medium;
+	int w = gfx_width(), ch = sm->h * 2 + big->h + 12, y = L->hint_y - ch - 1, cx = w / 2;
+	bool mono = gfx_bpp() == 1;
+	color_t gold = mono ? ui_col.fg : BUDDY_GOLD, card = mono ? ui_col.bg : ui_col.hint_bg;
+	gfx_rrect_fill(0, y, w, ch, 6, gold);
+	gfx_rrect_fill(2, y + 2, w - 4, ch - 4, 5, card);
+	const char *head = TR(BUDDY_CARD_HEAD, "BUDDY ON THE AIR");
+	int hw = gfx_text_width(sm, head), sx = cx - (hw + 14) / 2;
+	star(sx + 5, y + 4 + sm->h / 2, 5, gold);
+	gfx_text(sm, sx + 14, y + 4, head, gold);
+	char fit[40];
+	gfx_text_fit(big, bn->title, w - 8, fit, sizeof fit);
+	gfx_text(big, cx - gfx_text_width(big, fit) / 2, y + 5 + sm->h, fit, ui_col.fg);
+	gfx_text_fit(sm, bn->text, w - 8, fit, sizeof fit);
+	gfx_text(sm, cx - gfx_text_width(sm, fit) / 2, y + 6 + sm->h + big->h, fit, ui_col.dim);
+}
+
+// Capsule Restricted Mode's PIN screen: the title, the prompt, four boxes that fill as digits are typed, the hint
+void ui_draw_pin4(const char *title, const char *prompt, int typed, const char *status, const char *foot)
+{
+	const ui_layout_t *L = &ui_layout;
+	const font_t *f = L->small;
+	int w = gfx_width(), h = gfx_height();
+	char fit[48];
+	gfx_clear(ui_col.bg);
+	gfx_text_fit(f, title, w, fit, sizeof fit);
+	gfx_text(f, (w - gfx_text_width(f, fit)) / 2, 2, fit, ui_col.dim);
+	gfx_text_fit(f, prompt, w, fit, sizeof fit);
+	gfx_text(f, (w - gfx_text_width(f, fit)) / 2, 4 + f->h, fit, ui_col.fg);
+	int bw = w / 7, bh = bw + 4, gap = bw / 3, x = (w - 4 * bw - 3 * gap) / 2, y = h / 2 - bh / 2 + 2;
+	for (int i = 0; i < 4; i++, x += bw + gap) {
+		if (i < typed) {
+			gfx_rrect_fill(x, y, bw, bh, 4, ui_col.focus);
+			gfx_rrect_fill(x + bw / 2 - 3, y + bh / 2 - 3, 6, 6, 3, ui_col.focus_fg);
+		} else {
+			gfx_rrect(x, y, bw, bh, 4, 1, ui_col.line);
+		}
+	}
+	if (foot != NULL) {
+		gfx_text_fit(f, status, w, fit, sizeof fit);
+		gfx_text(f, (w - gfx_text_width(f, fit)) / 2, h - 2 * f->h - 2, fit, ui_col.dim);
+	}
+	gfx_text_fit(f, foot != NULL ? foot : status, w, fit, sizeof fit);
+	gfx_text(f, (w - gfx_text_width(f, fit)) / 2, h - f->h - 1, fit, ui_col.dim);
+	ui_draw_banner(&ui_st);
+}
+
 void ui_draw_banner(const ui_state_t *s)
 {
 	const ui_banner_t *bn = &s->banner;
 	if (bn->kind == UI_BANNER_NONE)
 		return;
+	if (bn->kind == UI_BANNER_BUDDY) {
+		buddy_card(s);
+		return;
+	}
 	const ui_layout_t *L = &ui_layout;
 	const font_t *f = L->small;
 	int w = gfx_width();

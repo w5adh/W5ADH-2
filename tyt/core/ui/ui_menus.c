@@ -1224,9 +1224,9 @@ static const ui_recent_t *log_as_recent(uint16_t i)
 	return &log_recent;
 }
 
-// Row 0 is Busiest talkgroups once anything is in the Logbook; the entries follow
-#define LOG_ROW(i)	((uint16_t)((i) - 1u))
-static uint16_t log_count(void) { return ui_logbook_count() != 0 ? (uint16_t)(ui_logbook_count() + 1u) : 0; }
+// Row 0 is Buddies, row 1 Busiest talkgroups once anything is in the Logbook; the entries follow
+#define LOG_ROW(i)	((uint16_t)((i) - 2u))
+static uint16_t log_count(void) { return ui_logbook_count() != 0 ? (uint16_t)(ui_logbook_count() + 2u) : 1; }
 
 // "14:32Z" from hhmmss
 static void sb_utc_hm(sbuf_t *b, uint32_t hms)
@@ -1240,6 +1240,15 @@ static void sb_utc_hm(sbuf_t *b, uint32_t hms)
 static void log_item(uint16_t i, ui_item_t *it)
 {
 	if (i == 0) {
+		str_copy(it->label, sizeof it->label, TR(TITLE_BUDDIES, "Buddies"));
+		if (ui_svc_buddy_count()) {
+			sbuf_t sb;
+			sb_init(&sb, it->value, sizeof it->value);
+			sb_u32(&sb, ui_svc_buddy_count(), 1);
+		}
+		return;
+	}
+	if (i == 1) {
 		str_copy(it->label, sizeof it->label, TR(BUSY_TITLE, "Busiest talkgroups"));
 		return;
 	}
@@ -1259,8 +1268,207 @@ static void log_item(uint16_t i, ui_item_t *it)
 static void log_select(uint16_t i, bool hold)
 {
 	(void)hold;
-	ui_push(i == 0 ? SCR_BUSY_TGS : SCR_LOGBOOK_ENTRY, i == 0 ? 0 : LOG_ROW(i));
+	if (i == 0)
+		ui_push(SCR_BUDDIES, 0);
+	else
+		ui_push(i == 1 ? SCR_BUSY_TGS : SCR_LOGBOOK_ENTRY, i == 1 ? 0 : LOG_ROW(i));
 }
+
+// ======================= Capsule Buddies =======================
+
+static const char *buddy_kind(uint8_t kind)
+{
+	return kind == UI_BUDDY_DMR ? "DMR" : kind == UI_BUDDY_MDC ? "MDC" : TR(BUDDY_KIND_CALL, "Call");
+}
+
+static uint16_t buddies_count(void) { return (uint16_t)(ui_svc_buddy_count() + 1u); }
+
+static void buddies_item(uint16_t i, ui_item_t *it)
+{
+	if (i == 0) {
+		str_copy(it->label, sizeof it->label, TR(BUDDY_ROW_HOW, "Add: # while they talk"));
+		it->flags |= UI_ITEM_DIM;
+		return;
+	}
+	const ui_buddy_t *b = ui_svc_buddy((uint8_t)(i - 1u));
+	if (b == NULL)
+		return;
+	item_num(it, i);
+	str_copy(it->label, sizeof it->label, b->label);
+	sbuf_t sb;
+	sb_init(&sb, it->value, sizeof it->value);
+	sb_str(&sb, buddy_kind(b->kind));
+	char num[12];
+	sbuf_t nb;
+	sb_init(&nb, num, sizeof num);
+	sb_u32(&nb, b->id, 1);
+	if (b->kind == UI_BUDDY_DMR && strcmp(num, b->label) != 0) {
+		sb_chr(&sb, ' ');
+		sb_str(&sb, num);
+	}
+}
+
+static void buddies_select(uint16_t i, bool hold)
+{
+	if (i == 0) {
+		ui_toast(TR(BUDDY_TOAST_HOW, "Press # while a station talks, then OK"));
+		return;
+	}
+	if (!hold) {
+		ui_toast(TR(BUDDY_TOAST_HOLD, "Hold OK to remove"));
+		return;
+	}
+	if (ui_svc_buddy_remove((uint8_t)(i - 1u)))
+		ui_toast(TR(BUDDY_TOAST_REMOVED, "Removed from Buddies"));
+	else
+		ui_toast(TR(FAV_TOAST_BUSY, "Saving, try again"));
+}
+
+static const ui_scr_def_t buddies_screen = {
+	.name = "buddies", .flags = SF_LIST | SF_NUMBERED | SF_FIELD, .prefix = TRN(TITLE_BUDDIES, "Buddies"),
+	.hint = TRN(BUDDY_HINT, TEXT_ALT_OPEN "hold OK remove  Back" TEXT_ALT_NEXT "hold OK remove" TEXT_ALT_CLOSE),
+	.count = buddies_count, .item = buddies_item, .select = buddies_select,
+};
+
+// # on Home with a caller heard: row 0 adds them (or takes them out), row 1 is the caller actions # used to open
+static ui_buddy_t badd;
+static int badd_at;	// their index in Buddies, -1 not a buddy
+
+static uint16_t badd_count(void)
+{
+	if (!ui_buddy_candidate(&badd))
+		return 0;
+	badd_at = ui_svc_buddy_find(badd.kind, badd.id, badd.label);
+	return 2;
+}
+
+static void badd_item(uint16_t i, ui_item_t *it)
+{
+	if (i == 0) {
+		str_copy(it->label, sizeof it->label, badd_at >= 0 ? TR(BUDDY_ROW_REMOVE, "Remove from Buddies") :
+			TR(BUDDY_ROW_ADD, "Add to Buddies"));
+		str_copy(it->value, sizeof it->value, badd.label);
+	} else {
+		str_copy(it->label, sizeof it->label, TR(BUDDY_ROW_ACTIONS, "Caller actions"));
+	}
+}
+
+static void badd_select(uint16_t i, bool hold)
+{
+	(void)hold;
+	if (i == 1) {
+		ui_pop();
+		ui_open_caller_actions();
+		return;
+	}
+	if (badd_at >= 0) {
+		if (ui_svc_buddy_remove((uint8_t)badd_at))
+			ui_toast(TR(BUDDY_TOAST_REMOVED, "Removed from Buddies"));
+	} else if (ui_svc_buddy_count() >= UI_BUDDY_MAX) {
+		ui_toast(TR(BUDDY_TOAST_FULL, "Buddies full: remove one first"));
+		return;
+	} else if (ui_svc_buddy_add(badd.kind, badd.id, badd.label)) {
+		ui_toast(TR(BUDDY_TOAST_ADDED, "Added to Buddies"));
+	} else {
+		ui_toast(TR(FAV_TOAST_BUSY, "Saving, try again"));
+		return;
+	}
+	ui_pop();
+}
+
+static const ui_scr_def_t buddy_add_screen = {
+	.name = "buddy-add", .flags = SF_LIST | SF_FIELD, .prefix = TRN(TITLE_BUDDIES, "Buddies"),
+	.hint = TRN(HINT_OK_BACK, "OK  Back"),
+	.count = badd_count, .item = badd_item, .select = badd_select,
+};
+
+// ======================= Capsule Restricted Mode PIN =======================
+// arg 0: turning the mode on, a new four-digit PIN typed twice; arg 1: unlocking, the PIN once. Five wrong in a row
+// wait 30 s. A forgotten PIN: connect the radio to the web flasher (any codeplug session turns the mode off)
+static struct {
+	char in[5], first[5];
+	uint8_t n, tries;
+	bool again;
+	uint32_t wait_until;
+} rpin;
+
+static void rpin_draw(void)
+{
+	bool unlock = ui_frame()->arg != 0;
+	const char *st = rpin.wait_until && (int32_t)(ui_st.now_ms - rpin.wait_until) < 0 ?
+		TR(PIN_RETRY_LATER, "Wait before retrying") : TR(PIN_FOUR_HINT, "4 digits then OK");
+	ui_draw_pin4(TR(TITLE_RESTRICTED, "Restricted Mode"), unlock ? TR(RPIN_UNLOCK, "PIN to unlock") :
+		rpin.again ? TR(PIN_ENTER_AGAIN, "Repeat new PIN") : TR(RPIN_NEW, "Choose a 4-digit PIN"), rpin.n, st,
+		unlock ? NULL : TR(RPIN_FORGOT, "Forgot? Use web flasher"));
+}
+
+static void rpin_enter(void)
+{
+	memset(&rpin, 0, sizeof rpin);
+}
+
+static bool rpin_key(const input_event_t *ev)
+{
+	if (ev->gesture != GESTURE_PRESS)
+		return false;
+	if (rpin.wait_until && (int32_t)(ui_st.now_ms - rpin.wait_until) < 0)
+		return ev->action != ACT_BACK;
+	if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
+		if (rpin.n < 4)
+			rpin.in[rpin.n++] = (char)('0' + (ev->action - ACT_DIGIT_0));
+		rpin.in[rpin.n] = 0;
+		return true;
+	}
+	if (ev->action == ACT_BACK && rpin.n) {
+		rpin.in[--rpin.n] = 0;
+		return true;
+	}
+	if (ev->action != ACT_SELECT)
+		return false;
+	if (rpin.n != 4) {
+		ui_toast(TR(PIN_FOUR_HINT, "4 digits then OK"));
+		return true;
+	}
+	rpin.n = 0;
+	if (ui_frame()->arg != 0) {
+		if (!ui_svc_restricted_check(rpin.in)) {
+			memset(rpin.in, 0, sizeof rpin.in);
+			if (++rpin.tries >= 5) {
+				rpin.tries = 0;
+				rpin.wait_until = (ui_st.now_ms + 30000u) | 1u;
+			}
+			ui_toast(TR(PIN_WRONG, "Incorrect PIN"));
+			return true;
+		}
+		ui_svc_restricted_off();
+		ui_apply_setting(UI_SET_RESTRICTED, 0);
+		ui_go_home();
+		ui_toast(TR(RESTRICTED_TOAST_OFF, "Restricted Mode off"));
+		return true;
+	}
+	if (!rpin.again) {
+		memcpy(rpin.first, rpin.in, sizeof rpin.first);
+		memset(rpin.in, 0, sizeof rpin.in);
+		rpin.again = true;
+		return true;
+	}
+	if (memcmp(rpin.first, rpin.in, 4) != 0) {
+		memset(&rpin, 0, sizeof rpin);
+		ui_toast(TR(PIN_MISMATCH, "PINs do not match"));
+		return true;
+	}
+	ui_svc_restricted_on(rpin.in);
+	memset(&rpin, 0, sizeof rpin);
+	ui_apply_setting(UI_SET_RESTRICTED, 1);
+	ui_go_home();
+	ui_toast(TR(RESTRICTED_TOAST_ON, "Restricted Mode on"));
+	return true;
+}
+
+static const ui_scr_def_t restrict_pin_screen = {
+	.name = "restricted-pin", .flags = SF_NO_STRIP, .draw = rpin_draw, .key = rpin_key, .enter = rpin_enter,
+	.leave = rpin_enter,
+};
 
 // i: the entry's index in the Logbook
 static bool log_entry_as_target(uint16_t i, ui_target_t *t)
@@ -3002,6 +3210,10 @@ static void fav_add_current(void)
 
 static void fav_select(uint16_t i, bool hold)
 {
+	if (ui_st.restricted && (i == 0 || hold)) {
+		ui_toast(TR(RESTRICTED_TOAST_FAV, "Restricted Mode: OK picks a channel"));
+		return;
+	}
 	if (i == 0) {
 		fav_add_current();
 		return;
@@ -6990,7 +7202,7 @@ static const ui_scr_def_t tools_screen = {
 
 typedef enum { ST_TOGGLE, ST_LIST, ST_NUMBER, ST_ACTION } set_type_t;
 enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_CRASH, SA_LANGUAGE, SA_HARDWARE, SA_FIXED_POS,
-	SA_SAVE_GPS_POS, SA_DATA_SERVICES, SA_BL_TEST, SA_SIG_BEGIN, SA_SIG_END, SA_SIG_IDLE, SA_ZONE_STYLES_RESET };	// signaling tone steps, by sig_event_t
+	SA_SAVE_GPS_POS, SA_DATA_SERVICES, SA_BL_TEST, SA_SIG_BEGIN, SA_SIG_END, SA_SIG_IDLE, SA_ZONE_STYLES_RESET, SA_RESTRICTED };	// signaling tone steps, by sig_event_t
 
 typedef struct {
 	tr_id_t name;			// TRN; TR_NONE for a key's row (set_name)
@@ -7035,7 +7247,7 @@ static const tr_id_t n_theme[] = { TRN(SET_VALUE_THEME_DARK, "Dark"), TRN(SET_VA
 // The Bubble styles' names are names, not words: untranslated. Each long one also has a short form for a narrow row
 static const int16_t v_style[] = { UI_STYLE_STANDARD, UI_STYLE_CUSTOM, UI_STYLE_BUBBLE, UI_STYLE_OLIVE, UI_STYLE_NAVY,
 	UI_STYLE_DARK, UI_STYLE_PURPLE, UI_STYLE_BLUE, UI_STYLE_GRAY, UI_STYLE_GREEN, UI_STYLE_LIGHT_BLUE, UI_STYLE_RWB,
-	UI_STYLE_OKLAHOMA, UI_STYLE_MATRIX, UI_STYLE_REDLINE, UI_STYLE_MONO };
+	UI_STYLE_OKLAHOMA, UI_STYLE_MATRIX, UI_STYLE_REDLINE, UI_STYLE_MONO, UI_STYLE_DRIVE_DARK, UI_STYLE_DRIVE_LIGHT };
 static const tr_id_t n_style[] = { TRN(SET_VALUE_STYLE_STANDARD, "Standard"),
 	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"),
 	TRX(SET_VALUE_STYLE_BUBBLE, "Tan"),
@@ -7051,25 +7263,29 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_STYLE_STANDARD, "Standard"),
 	TRX(SET_VALUE_STYLE_OKLAHOMA, "Oklahoma"),
 	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"),
 	TRX(SET_VALUE_STYLE_REDLINE, "Redline"),
-	TRX(SET_VALUE_STYLE_MONO, "Mono") };
+	TRX(SET_VALUE_STYLE_MONO, "Mono"),
+	TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"),
+	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
 // Capsule Auto Night Style: Off, or the Bubble style to use from sunset to sunrise (UI_STYLE_* + 1)
 static const int16_t v_night[] = { 0, UI_STYLE_CUSTOM + 1, UI_STYLE_BUBBLE + 1, UI_STYLE_OLIVE + 1, UI_STYLE_NAVY + 1,
 	UI_STYLE_DARK + 1, UI_STYLE_PURPLE + 1, UI_STYLE_BLUE + 1, UI_STYLE_GRAY + 1, UI_STYLE_GREEN + 1,
 	UI_STYLE_LIGHT_BLUE + 1, UI_STYLE_RWB + 1, UI_STYLE_OKLAHOMA + 1, UI_STYLE_MATRIX + 1, UI_STYLE_REDLINE + 1,
-	UI_STYLE_MONO + 1 };
+	UI_STYLE_MONO + 1, UI_STYLE_DRIVE_DARK + 1, UI_STYLE_DRIVE_LIGHT + 1 };
 static const tr_id_t n_night[] = { TRN(VALUE_OFF, "Off"), TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"),
 	TRX(SET_VALUE_STYLE_BUBBLE, "Tan"), TRX(SET_VALUE_STYLE_OLIVE, "Olive"), TRX(SET_VALUE_STYLE_NAVY, "Navy"),
 	TRX(SET_VALUE_STYLE_DARK, "Dark"), TRX(SET_VALUE_STYLE_PURPLE, "Purple"), TRX(SET_VALUE_STYLE_BLUE, "Blue"),
 	TRX(SET_VALUE_STYLE_GRAY, "Gray"), TRX(SET_VALUE_STYLE_GREEN, "Green"), TRX(SET_VALUE_STYLE_LIGHT_BLUE, "Light Blue"),
 	TRX(SET_VALUE_STYLE_RWB, TEXT_ALT_OPEN "Red White Blue" TEXT_ALT_NEXT "RWB" TEXT_ALT_CLOSE), TRX(SET_VALUE_STYLE_OKLAHOMA, "Oklahoma"),
-	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_REDLINE, "Redline"), TRX(SET_VALUE_STYLE_MONO, "Mono") };
+	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_REDLINE, "Redline"), TRX(SET_VALUE_STYLE_MONO, "Mono"),
+	TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"), TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
 // Capsule zone styles: Same (the Visual style), or this zone's own (UI_STYLE_* + 1, the values of v_night)
 static const tr_id_t n_zone_style[] = { TRN(SET_VALUE_ZONE_STYLE_SAME, "Same"), TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"),
 	TRX(SET_VALUE_STYLE_BUBBLE, "Tan"), TRX(SET_VALUE_STYLE_OLIVE, "Olive"), TRX(SET_VALUE_STYLE_NAVY, "Navy"),
 	TRX(SET_VALUE_STYLE_DARK, "Dark"), TRX(SET_VALUE_STYLE_PURPLE, "Purple"), TRX(SET_VALUE_STYLE_BLUE, "Blue"),
 	TRX(SET_VALUE_STYLE_GRAY, "Gray"), TRX(SET_VALUE_STYLE_GREEN, "Green"), TRX(SET_VALUE_STYLE_LIGHT_BLUE, "Light Blue"),
 	TRX(SET_VALUE_STYLE_RWB, TEXT_ALT_OPEN "Red White Blue" TEXT_ALT_NEXT "RWB" TEXT_ALT_CLOSE), TRX(SET_VALUE_STYLE_OKLAHOMA, "Oklahoma"),
-	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_REDLINE, "Redline"), TRX(SET_VALUE_STYLE_MONO, "Mono") };
+	TRX(SET_VALUE_STYLE_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_REDLINE, "Redline"), TRX(SET_VALUE_STYLE_MONO, "Mono"),
+	TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"), TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
 #endif
 static const int16_t v_accent[] = { UI_ACCENT_DEFAULT, UI_ACCENT_RED, UI_ACCENT_ORANGE, UI_ACCENT_YELLOW, UI_ACCENT_TEAL,
 				     UI_ACCENT_BLUE, UI_ACCENT_PURPLE, UI_ACCENT_PINK };
@@ -7268,14 +7484,6 @@ static const int16_t v_sigout_local[] = { 0, 1, 2 };
 static const tr_id_t n_sigout_local[] = { TRN(VALUE_DEFAULT, "Default"), TRN(VALUE_OFF, "Off"), TRN(SIG_VALUE_SPEAKER, "Speaker") };
 #endif
 
-// Capsule big clock: off, or the time 12- or 24-hour
-static const int16_t v_big_clock[] = { 0, 1, 2 };
-static const tr_id_t n_big_clock[] = { TRN(VALUE_OFF, "Off"), TRN(SET_VALUE_CLOCK_12H, "12-hour"),
-	TRN(SET_VALUE_CLOCK_24H, "24-hour") };
-
-static const int16_t v_clock_off[] = { 5, 10, 20, 30, 0 };	// minutes, 0 never
-static const tr_id_t n_clock_off[] = { TRN(VALUE_5_MIN, "5 min"), TRN(VALUE_10_MIN, "10 min"), TRN(VALUE_20_MIN, "20 min"),
-	TRN(VALUE_30_MIN, "30 min"), TRN(VALUE_NEVER, "Never") };
 #define TOGGLE(nm, syn_, sid) { nm, syn_, ST_TOGGLE, sid, 0, { { 0, 1, 1, NULL } } }
 #define NUMBER(nm, syn_, sid, lo, hi, st, u) { nm, syn_, ST_NUMBER, sid, 0, { { lo, hi, st, u } } }
 #define LIST(nm, syn_, sid, v, nms) { nm, syn_, ST_LIST, sid, sizeof v / sizeof v[0], { .values = v, .names = nms } }
@@ -7349,10 +7557,7 @@ static const set_item_t s_display[] = {
 	LIST(TRN(SET_LABEL_ZONE_STYLE, "Zone style"), "zone color look own", UI_SET_ZONE_STYLE, v_night, n_zone_style),
 	ACTION(TRN(SET_LABEL_ZONE_STYLES_RESET, "Reset all zone styles"), "zone styles same clear", SA_ZONE_STYLES_RESET),
 	TOGGLE(TRN(SET_LABEL_SIGNAL_REPORT, "Signal report"), "strength rssi s-meter after call", UI_SET_SIGNAL_REPORT),
-	LIST(TRN(SET_LABEL_BIG_CLOCK, "Big clock"), "clock time idle desk", UI_SET_BIG_CLOCK, v_big_clock, n_big_clock),
-	NUMBER(TRN(SET_LABEL_CLOCK_OFFSET, "Clock offset"), "time zone utc hours", UI_SET_CLOCK_OFFSET, -12, 14, 1, " h"),
-	LIST(TRN(SET_LABEL_CLOCK_OFF, "Clock screen off"), "clock backlight dark battery", UI_SET_CLOCK_OFF, v_clock_off,
-		n_clock_off),
+	TOGGLE(TRN(SET_LABEL_TX_RING, "Transmit timer ring"), "tx time-out countdown timer", UI_SET_TX_RING),
 #endif
 	// Last, so the rows above keep their places; its search words are "language" in other languages, for a user who
 	// can't read the English
@@ -7508,6 +7713,7 @@ static const set_item_t s_keys[] = {
 };
 static const set_item_t s_my_radio[] = {
 	ACTION(TRN(SET_ROW_DMR_ID_AND_NAME, "DMR ID and name"), "callsign", SA_MY_RADIO),
+	ACTION(TRN(TITLE_RESTRICTED, "Restricted Mode"), "kid child simple lock favorites pin", SA_RESTRICTED),
 	// Also in Advanced, where users didn't look for it
 	ACTION(TRN(TITLE_ABOUT, "About"), "firmware version release build date", SA_FIRMWARE),
 };
@@ -8251,6 +8457,7 @@ static void group_select(uint16_t i, bool hold)
 			break;
 		case SA_CODEPLUG: ui_push(SCR_INFO, INFO_CODEPLUG); break;
 		case SA_MY_RADIO: ui_push(SCR_DMR_ID, 0); break;
+		case SA_RESTRICTED: ui_push(SCR_RESTRICT_PIN, 0); break;
 		case SA_RESET: ui_push(SCR_CONFIRM, 0); break;
 		case SA_LANGUAGE: ui_push(SCR_LANGUAGE, 0); break;
 #if CONFIG_SIG_TONES
@@ -8810,6 +9017,7 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 #if CONFIG_ZONE_EDIT
 	[SCR_FAVORITES] = &favorites_screen,
 #endif
+	[SCR_BUDDY_ADD] = &buddy_add_screen, [SCR_BUDDIES] = &buddies_screen, [SCR_RESTRICT_PIN] = &restrict_pin_screen,
 	[SCR_LOGBOOK] = &logbook_screen, [SCR_LOGBOOK_ENTRY] = &logbook_entry_screen, [SCR_BUSY_TGS] = &busy_screen,
 	[SCR_TOOLS] = &tools_screen, [SCR_SETTINGS] = &settings_screen, [SCR_GROUP] = &group_screen,
 	[SCR_PICKER] = &picker_screen, [SCR_INFO] = &info_screen, [SCR_CONFIRM] = &confirm_screen,

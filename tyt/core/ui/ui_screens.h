@@ -31,6 +31,7 @@ typedef enum {
 	UI_BANNER_RESULT,	// result of something we sent (radio check answered, message delivered, ...)
 	UI_BANNER_INFO,		// anything else ("Hotspot started by host. Back to stop.")
 	UI_BANNER_ZONE_OFFER,	// another radio offers a zone or channel: CONTEXT opens the offer
+	UI_BANNER_BUDDY,	// Capsule: a buddy keyed up (title: the buddy, text: the channel)
 	UI_BANNER_APRS_MESSAGE,	// APRS message addressed to us: CONTEXT opens the APRS messages screen
 } ui_banner_kind_t;
 
@@ -113,6 +114,7 @@ typedef struct {
 	uint8_t usb_net;	// UI_USB_NET_*: the status strip's USB network word and link arrows
 	uint8_t gps;		// UI_GPS_*: the status strip's GPS icon
 	bool hints;		// the hint row is shown (Settings > Display)
+	bool tx_ring, restricted;	// Capsule: the transmit timer ring; Restricted Mode (Favorites and volume only)
 	bool large_text;	// Home shows only the channel and the talk target (Settings > Display)
 	bool privacy;		// the next DMR transmission is encrypted
 	bool hear_all;		// hear all latched (quick tile 5 on DMR); follows the radio view where the radio has it
@@ -207,7 +209,6 @@ void ui_style_set(uint8_t style);
 // The Visual style in use: the saved one, or Auto Night Style's from sunset to sunrise (ui_app.c)
 uint8_t ui_style_effective(void);
 // Capsule big clock (ui_app.c): Home shows the clock now
-bool ui_big_clock(void);
 // True while the Bubble style draws: the screens' own Bubble shapes (Home's channel bubble, the caller's) follow it
 bool ui_bubble(void);
 // Bubble's box radius for a box h pixels high: about a third, at most 9
@@ -230,6 +231,7 @@ extern uint32_t ui_strip_draws;
 extern uint32_t ui_hint_draws;
 int ui_draw_top(const radio_view_t *v, const ui_state_t *s, const char *prefix, const char *name);
 void ui_draw_title(const font_t *f, int x, int y, int max_w, const char *prefix, const char *name, color_t c);
+void ui_draw_pin4(const char *title, const char *prompt, int typed, const char *status, const char *foot);
 void ui_draw_hint(const char *text, bool toast);
 // The bottom row: the toast if there is one, else the hint (unless hints are off)
 void ui_draw_bottom(const ui_state_t *s, const char *hint);

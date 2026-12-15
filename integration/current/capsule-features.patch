@@ -49,15 +49,16 @@ index 0000000..125f9c8
 +# the two-language Spanish menus (English and Spanish, a Language choice) are far bigger: off
 +CONFIG_LANG_ES ?= n
 diff --git a/core/codeplug/codeplug_kv.h b/core/codeplug/codeplug_kv.h
-index 94378f2..48955a7 100644
+index 94378f2..cf3407a 100644
 --- a/core/codeplug/codeplug_kv.h
 +++ b/core/codeplug/codeplug_kv.h
-@@ -42,6 +42,8 @@
+@@ -42,6 +42,9 @@
  #define CODEPLUG_KEY_ZONE_PRIORITY 0x1E00u	// little-endian channel number, keyed by physical zone slot
  #define CODEPLUG_KEY_ZONE_TAG	0x1D00u		// reserved: per-zone mode records, 0x1D00 + zone (0x1D00-0x1DFF)
  
 +// Capsule: a zone's Visual style, records 0x7E00-0x7EFF: the style (UI_STYLE_* + 1), then the zone's name
 +#define CODEPLUG_KEY_ZONE_STYLE	0x7E00u
++#define CODEPLUG_KEY_BUDDY	0x7D00u		// Capsule Buddies: kind, ID (u32 LE), label (0x7D00-0x7D0F)
  #define CODEPLUG_KEY_P25_LIST 0x1F00u	// optional P25 members 33 through 64, one record per RX list
  
  // How a key's value is encoded (docs/spec/codeplug-settings.md 3.1): the encoding, never a width. A type is never
@@ -76,6 +77,28 @@ index e709cc6..7f2dbab 100644
  // The language the radio starts in until the user picks one (CONFIG_LANG_DEFAULT_<CODE>, needs its CONFIG_LANG_<CODE>):
  // all 0 = English
  #ifndef CONFIG_LANG_DEFAULT_ES
+diff --git a/core/hostlink/hostlink.c b/core/hostlink/hostlink.c
+index a2e6795..3d72dcd 100644
+--- a/core/hostlink/hostlink.c
++++ b/core/hostlink/hostlink.c
+@@ -52,6 +52,8 @@
+ #include "FreeRTOS.h"
+ #include "task.h"
+ 
++void ui_svc_restricted_cps(void);	// ui/ui_svc_storage.c (Capsule Restricted Mode)
++
+ #define HOSTLINK_TASK_PRIORITY	3	// with input and USB; above the UI (core/app/app.c task table)
+ #if CONFIG_DEBUGLINK
+ // words: MMDVM frames on the stack; debug link replies format diagnostics lines. The deepest chain (a hotspot frame
+@@ -320,6 +322,8 @@ static size_t dispatch_main(const uint8_t *buf, size_t len, uint32_t now, bool n
+ 		return len;
+ 	}
+ 	if (cps_handler != NULL) {
++		if (mode != HOSTLINK_CPS)
++			ui_svc_restricted_cps();	// Capsule: a computer on the cable is the way out of a forgotten PIN
+ 		mode = HOSTLINK_CPS;
+ 		cps_handler(buf, len, now);
+ 	}
 diff --git a/core/settings/settings.c b/core/settings/settings.c
 index fd7ba7f..1dde9d3 100644
 --- a/core/settings/settings.c
@@ -90,7 +113,7 @@ index fd7ba7f..1dde9d3 100644
  static settings_t live;			// under the quick lock
  static settings_t saved;		// what the newest record holds (or the defaults)
 diff --git a/core/settings/settings.h b/core/settings/settings.h
-index 8075d25..c51c4db 100644
+index 8075d25..9796c27 100644
 --- a/core/settings/settings.h
 +++ b/core/settings/settings.h
 @@ -251,7 +251,7 @@ typedef struct {
@@ -102,7 +125,7 @@ index 8075d25..c51c4db 100644
  	// 0: default; 1..20: legacy 25 ms units. The adaptive setting has its own stored value.
  	uint8_t zone_scan_dwell_25ms;	// was reserved_vfo
  	uint8_t home_name_first;	// 1: emphasize the memory channel name in Pink Home
-@@ -277,8 +277,19 @@ typedef struct {
+@@ -277,8 +277,21 @@ typedef struct {
  	uint8_t dstar_tx_eq;	// DSTAR_TX_EQ_*; was zero-filled reserved_fm_mdc (Normal)
  	uint8_t vfo_dmr_type[2];	// VFO_DMR_TYPE_*; older saves default to the legacy key type
  	int8_t digital_bass_db, digital_treble_db; // previously zero-filled padding
@@ -110,14 +133,16 @@ index 8075d25..c51c4db 100644
 +	// sunset to sunrise at the GPS position; capsule_flags: SETTINGS_CAPSULE_* bits
 +	uint8_t night_style;
 +	uint8_t capsule_flags;
-+	int8_t clock_utc_offset;	// Capsule big clock: hours from UTC (Settings > Display > Clock offset)
-+	uint8_t clock_off;		// Capsule big clock: screen off after it shows, 0 10 min, 1 5, 2 20, 3 30, 4 never
++	// Capsule Restricted Mode's PIN, four digits as BCD (high nibble first); read only with SETTINGS_CAPSULE_RESTRICTED
++	// (these two bytes were the retired big clock's offset and screen-off time)
++	uint8_t restricted_pin[2];
  } settings_t;
  
 +// settings_t.capsule_flags
 +#define SETTINGS_CAPSULE_NO_SIGNAL_REPORT	0x01u	// no signal report toast after a call heard
-+#define SETTINGS_CAPSULE_CLOCK_SHIFT	1u	// bits 1-2: the big clock, 0 off, 1 12-hour, 2 24-hour
-+#define SETTINGS_CAPSULE_CLOCK_MASK	0x06u
++#define SETTINGS_CAPSULE_RETIRED	0x06u	// bits 1-2: the retired big clock (an older save may hold them): unused
++#define SETTINGS_CAPSULE_TX_RING	0x08u	// the transmit timer ring
++#define SETTINGS_CAPSULE_RESTRICTED	0x10u	// Restricted Mode, with restricted_pin
 +
  // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
  // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field
@@ -158,10 +183,33 @@ index eb6bc7d..aaf03f9 100644
  #if CONFIG_STUB_ENTRY
  #if !CONFIG_DEBUGLINK
 diff --git a/core/ui/custom_ui.inc b/core/ui/custom_ui.inc
-index edd7495..ad66003 100644
+index edd7495..ee4f633 100644
 --- a/core/ui/custom_ui.inc
 +++ b/core/ui/custom_ui.inc
-@@ -148,6 +148,15 @@ static void cu_pal(void)
+@@ -14,7 +14,7 @@
+ 
+ #if CONFIG_UI_KAWAII
+ 
+-#define CU_BG		RGB565(0, 0, 0)
++#define CU_BG		cu_p.bg	// the screen (black, but Drive Light's)
+ #define CU_ONCOL	RGB565(35, 35, 31)	// text on green and amber, in both palettes
+ // The two palettes (Custom: charcoal bubbles, tan text; Custom Tan: the same with the two swapped), set by cu_pal()
+ #define CU_BOX		cu_p.box	// bubble
+@@ -44,11 +44,12 @@ static bool custom_ui_enabled(void)
+ 	return ui_style >= UI_STYLE_CUSTOM && ui_style_available();
+ }
+ 
+-static struct { color_t box, tan, ink, dim, line, sel, edit, heard, tag, tag_line, tag_ink, rx, rxink, tx, sel_line, box_line; } cu_p;
++static struct { color_t bg, box, tan, ink, dim, line, sel, edit, heard, tag, tag_line, tag_ink, rx, rxink, tx, sel_line, box_line; } cu_p;
+ 
+ static void cu_pal(void)
+ {
+ 	// Custom: charcoal bubbles, tan text and selection. Tan, Olive, Navy and Dark change some of these roles.
++	cu_p.bg = RGB565(0, 0, 0);
+ 	cu_p.box = RGB565(58, 58, 57);
+ 	cu_p.tan = RGB565(201, 191, 159);
+ 	cu_p.ink = RGB565(35, 35, 31);
+@@ -148,6 +149,39 @@ static void cu_pal(void)
  		cu_p.line = RGB565(100, 20, 16);
  		cu_p.tx = CU_WHITE;
  		break;
@@ -174,10 +222,34 @@ index edd7495..ad66003 100644
 +		cu_p.line = RGB565(90, 90, 90);
 +		cu_p.rx = RGB565(40, 214, 72);	// a call is green: the caller, the signal bars, the RX tag
 +		break;				// a transmission stays red (cu_p.tx): its word, the meter, the TX tag
++	case UI_STYLE_CUSTOM_DRIVE_DARK:	// in-car dashboard colours: dark gray tiles on black, white text, blue selection
++		cu_p.box = RGB565(44, 44, 46);
++		cu_p.tan = cu_p.heard = cu_p.tag_line = cu_p.tag_ink = CU_WHITE;
++		cu_p.ink = CU_WHITE;
++		cu_p.sel = RGB565(10, 132, 255);
++		cu_p.dim = RGB565(142, 142, 147);
++		cu_p.line = RGB565(84, 84, 88);
++		cu_p.edit = RGB565(255, 159, 10);
++		cu_p.rx = RGB565(48, 209, 88);
++		cu_p.tx = RGB565(255, 69, 58);
++		break;
++	case UI_STYLE_CUSTOM_DRIVE_LIGHT:	// the same on a light screen: white tiles with a hairline, near-black text
++		cu_p.bg = RGB565(242, 242, 247);
++		cu_p.box = cu_p.tag = CU_WHITE;
++		cu_p.box_line = RGB565(209, 209, 214);
++		cu_p.tan = cu_p.heard = cu_p.tag_line = cu_p.tag_ink = RGB565(17, 17, 20);
++		cu_p.ink = cu_p.rxink = CU_WHITE;
++		cu_p.sel = RGB565(0, 122, 255);
++		cu_p.dim = RGB565(110, 110, 115);
++		cu_p.line = RGB565(199, 199, 204);
++		cu_p.edit = RGB565(255, 149, 0);
++		cu_p.rx = RGB565(40, 180, 80);
++		cu_p.tx = RGB565(255, 59, 48);
++		break;
  	case UI_STYLE_CUSTOM_GREEN:	// green bubbles, white text and selection; a call turns black, a transmission white
  		cu_p.box = CU_GREEN;
  		cu_p.tan = CU_WHITE;
-@@ -223,7 +232,7 @@ static void cu_bubble_outline(int x, int y, int w, int h, int r, int t, color_t
+@@ -223,7 +257,7 @@ static void cu_bubble_outline(int x, int y, int w, int h, int r, int t, color_t
  	cu_bubble_fill(x + t, y + t, w - 2 * t, h - 2 * t, r > t ? r - t : 1, inner);
  }
  
@@ -186,7 +258,7 @@ index edd7495..ad66003 100644
  static void cu_bubble(int x, int y, int w, int h, int r, color_t c)
  {
  	if (c == cu_p.box && cu_p.box_line != 0)
-@@ -241,11 +250,21 @@ static void cu_bubble_sel(int x, int y, int w, int h, int r, color_t bg)
+@@ -241,11 +275,21 @@ static void cu_bubble_sel(int x, int y, int w, int h, int r, color_t bg)
  		cu_bubble(x, y, w, h, r, bg);
  }
  
@@ -210,7 +282,7 @@ index edd7495..ad66003 100644
  	out[i] = 0;
  }
  
-@@ -574,7 +593,7 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
+@@ -574,7 +618,7 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
  	char tag[8];
  	sbuf_t tb;
  	if (s->locked) {
@@ -219,7 +291,7 @@ index edd7495..ad66003 100644
  		if (x + cu_tw(tn, t) <= room_end)
  			x += cu_text(tn, x, cy, t, CU_AMBER, CU_LEFT, 999) + 6;
  	}
-@@ -613,7 +632,7 @@ static void cu_bar(const ui_state_t *s, const char *left, const char *mid, const
+@@ -613,7 +657,7 @@ static void cu_bar(const ui_state_t *s, const char *left, const char *mid, const
  	int lw = cu_text(big, 14, cy, left, CU_TAN, CU_LEFT, w / 3);
  	int rw = cu_text(big, w - 14, cy, right, CU_TAN, CU_RIGHT, w / 3);
  	if (mid != NULL && mid[0])
@@ -228,7 +300,7 @@ index edd7495..ad66003 100644
  }
  
  // ---- Home -----------------------------------------------------------------------------------------------------
-@@ -623,15 +642,15 @@ static const char *cu_tx_word(const radio_view_t *v)
+@@ -623,15 +667,15 @@ static const char *cu_tx_word(const radio_view_t *v)
  #if CONFIG_DMR
  	if (v->ch.mode == RADIO_MODE_DMR) {
  		switch (v->dmr.state) {
@@ -250,16 +322,19 @@ index edd7495..ad66003 100644
  }
  
  #if CONFIG_DUAL_WATCH
-@@ -712,7 +731,7 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
+@@ -712,7 +756,10 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
  	cu_strip(v, s, v->state, NULL);
  	cu_dual_pane(v, s, 0, top, ph);
  	cu_dual_pane(v, s, 1, top + ph + CU_GAP, ph);
 -	cu_bar(s, "MENU", "*QUICK", "A/B");
-+	cu_bar(s, CU_ES("MENU", "MEN\xDA"), CU_ES("*QUICK", "*R\xC1PIDO"), "A/B");
++	if (s->restricted)
++		cu_bar(s, CU_ES("FAVS", "FAVS"), CU_ES("RESTRICTED", "RESTRINGIDO"), "");
++	else
++		cu_bar(s, CU_ES("MENU", "MEN\xDA"), CU_ES("*QUICK", "*R\xC1PIDO"), "A/B");
  	ui_draw_banner(s);
  	return true;
  }
-@@ -764,10 +783,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
+@@ -764,10 +811,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
  	else if (sec >= 60u) { n = sec / 60u; unit = 'm'; }
  	sbuf_t b;
  	sb_init(&b, out, cap);
@@ -276,7 +351,7 @@ index edd7495..ad66003 100644
  }
  
  // The rows under the main bubble: the last calls heard, newest first. Where the radio keeps no list (an air mode) the
-@@ -813,6 +838,19 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
+@@ -813,6 +866,19 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
  		}
  		return;
  	}
@@ -296,172 +371,131 @@ index edd7495..ad66003 100644
  #if CONFIG_UI_KAWAII && (CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_M17 || CONFIG_DSTAR)
  	int idx = classic_air_index(v);
  	if (idx >= 0) {
-@@ -860,9 +898,164 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
+@@ -858,6 +924,123 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
+ 	return true;
+ }
  
- // The entry points are not inlined: merged into ui_draw_home, ui_draw_list and ui_draw_quick they grew those frames
- // and the UI task's stack check (tools/stack_check.py) came out 32 bytes over
-+// ---- Capsule big clock ----------------------------------------------------------------------------------------
-+// Home a minute untouched (ui_big_clock, Settings > Display > Big clock): the time in Saira twice its largest size,
-+// the date, the last call in the Logbook, the channel
-+
-+// s in face fc at twice its size, left edge x, baseline base
-+static int cu_draw2(const cu_sface_t *fc, int x, int base, const char *s, color_t c)
++// ---- Capsule PIN screen (Restricted Mode) ----------------------------------------------------------------------------
++// The title bubble, the prompt, four digit bubbles that fill as they are typed, the hint and a footnote
++static __attribute__((noinline)) bool cu_pin4(const ui_state_t *s, const char *title, const char *prompt, int typed,
++	const char *status, const char *foot)
 +{
-+	for (; *s; s++) {
-+		const cu_sglyph_t *g = cu_glyph(fc, (uint8_t)*s);
-+		if (g == NULL)
-+			continue;
-+		int bpr = (g->w * 2 + 7) / 8;
-+		const uint8_t *row = fc->bits + g->off;
-+		for (int r = 0; r < g->h; r++, row += bpr) {
-+			int yy = base + 2 * (g->top + r);
-+			for (int col = 0; col < g->w; col++) {
-+				unsigned a = (row[col >> 2] >> (6 - 2 * (col & 3))) & 3u;
-+				if (a == 0)
-+					continue;
-+				int xx = x + 2 * (g->xoff + col);
-+				color_t m = a == 3 ? c : cu_mix(c, gfx_get_pixel(xx, yy), a);
-+				gfx_fill(xx, yy, 2, 2, m);
-+			}
-+		}
-+		x += 2 * g->adv;
-+	}
-+	return x;
-+}
-+
-+static __attribute__((noinline)) bool cu_clock(const radio_view_t *v, const ui_state_t *s)
-+{
-+#if CONFIG_LANG_ONLY_ES
-+	static const char *const days[] = { "DOM", "LUN", "MAR", "MI\xC9", "JUE", "VIE", "S\xC1" "B" };
-+	static const char *const months[] = { "ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT",
-+		"NOV", "DIC" };
-+#else
-+	static const char *const days[] = { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" };
-+	static const char *const months[] = { "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT",
-+		"NOV", "DEC" };
-+#endif
-+	static char t[12], ampm[4], date[24], last[48], age[16];
 +	const ui_layout_t *L = &ui_layout;
 +	int w = gfx_width(), h = gfx_height(), cx = w / 2;
-+	int mode = (int)ui_svc_setting_get(UI_SET_BIG_CLOCK);
-+	sbuf_t b;
-+	t[0] = ampm[0] = date[0] = 0;
-+	ui_position_t pos;
-+	bool known = ui_svc_position(&pos) && pos.fix && pos.utc_hms != 0xFFFFFFFFu && pos.utc_date != 0u;
-+	if (known) {
-+		// UTC moved by the offset, carrying into the date
-+		int off = (int)ui_svc_setting_get(UI_SET_CLOCK_OFFSET);
-+		int hh = (int)(pos.utc_hms / 10000u) + off, mm = (int)(pos.utc_hms / 100u % 100u);
-+		int d = (int)(pos.utc_date / 10000u), m = (int)(pos.utc_date / 100u % 100u), y = 2000 + (int)(pos.utc_date % 100u);
-+		static const uint8_t mdays[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
-+		if (m < 1 || m > 12)
-+			m = 1;
-+		int dim = mdays[m - 1] + (m == 2 && y % 4 == 0);
-+		if (hh < 0) {
-+			hh += 24;
-+			if (--d < 1) {
-+				if (--m < 1) { m = 12; y--; }
-+				d = mdays[m - 1] + (m == 2 && y % 4 == 0);
-+			}
-+		} else if (hh >= 24) {
-+			hh -= 24;
-+			if (++d > dim) { d = 1; if (++m > 12) { m = 1; y++; } }
-+		}
-+		// the day of the week (Sakamoto)
-+		static const uint8_t tk[] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
-+		int yy = m < 3 ? y - 1 : y;
-+		int wd = (yy + yy / 4 - yy / 100 + yy / 400 + tk[m - 1] + d) % 7;
-+		sb_init(&b, t, sizeof t);
-+		if (mode == 1) {
-+			str_copy(ampm, sizeof ampm, hh < 12 ? "AM" : "PM");
-+			hh %= 12;
-+			if (hh == 0)
-+				hh = 12;
-+			sb_u32(&b, (uint32_t)hh, 1);
-+		} else {
-+			sb_u32(&b, (uint32_t)hh, 2);
-+		}
-+		sb_chr(&b, ':');
-+		sb_u32(&b, (uint32_t)mm, 2);
-+		sb_init(&b, date, sizeof date);
-+		sb_str(&b, days[wd]);
-+		sb_chr(&b, ' ');
-+		sb_str(&b, months[m - 1]);
-+		sb_chr(&b, ' ');
-+		sb_u32(&b, (uint32_t)d, 1);
-+	} else {
-+		str_copy(t, sizeof t, "--:--");
-+		str_copy(date, sizeof date, CU_ES("WAITING FOR GPS TIME", "ESPERANDO HORA GPS"));
-+	}
-+
 +	gfx_clear(CU_BG);
-+	cu_strip(v, s, v->state, NULL);
-+	int bar_y = h - CU_BAR_H - CU_STRIP_Y;
-+	int last_h = 48, last_y = bar_y - CU_GAP - last_h;
-+	int my = CU_BODY_Y, mh = last_y - CU_GAP - my, mx = CU_STRIP_X_PAD, mw = w - 2 * CU_STRIP_X_PAD;
-+	cu_bubble(mx, my, mw, mh, 10, CU_BOX);
-+	// The time: Saira's largest face doubled where it fits, else as it is
-+	const cu_sface_t *fc = &cu_saira[CU_SAIRA_COUNT - 1];
-+	const cu_sface_t *small = &cu_saira[1];
-+	// The large faces hold no colon: the hours and minutes are drawn apart, two dots between them
-+	static char hrs[4];
-+	const char *colon = strchr(t, ':'), *mins = colon != NULL ? colon + 1 : "";
-+	size_t hn = colon != NULL ? (size_t)(colon - t) : strlen(t);
-+	if (hn >= sizeof hrs)
-+		hn = sizeof hrs - 1;
-+	memcpy(hrs, t, hn);
-+	hrs[hn] = 0;
-+	int pw = ampm[0] ? cu_sw(small, ampm) + 6 : 0;
-+	int k = 2, dot = 7;
-+	int tw = k * (cu_sw(fc, hrs) + cu_sw(fc, mins)) + 3 * dot;
-+	if (tw + pw > mw - 16) {
-+		k = 1;
-+		dot = 5;
-+		tw = cu_sw(fc, hrs) + cu_sw(fc, mins) + 3 * dot;
++	cu_bubble(CU_STRIP_X_PAD, CU_STRIP_Y, w - 2 * CU_STRIP_X_PAD, CU_STRIP_H, 10, CU_BOX);
++	char up[40];
++	cu_upper(up, sizeof up, title);
++	cu_text(L->small, cx, CU_STRIP_Y + CU_STRIP_H / 2, up, CU_TAN, CU_CENTER, w - 24);
++	cu_text(L->small, cx, 92, prompt, CU_TAN, CU_CENTER, w - 16);
++	int bw = 40, gap = 12, x = cx - (4 * bw + 3 * gap) / 2, y = 120;
++	for (int i = 0; i < 4; i++, x += bw + gap) {
++		bool on = i < typed;
++		cu_bubble(x, y, bw, 52, 12, on ? CU_SEL : CU_BOX);
++		if (on)
++			cu_bubble_fill(x + bw / 2 - 7, y + 19, 14, 14, 7, CU_INK);
 +	}
-+	int cap = k * fc->cap;
-+	int base = my + mh / 2 - 6 + cap / 2;
-+	int x = cx - (tw + pw) / 2;
-+	x = k == 2 ? cu_draw2(fc, x, base, hrs, CU_TAN) : cu_draw(fc, x, base, hrs, CU_TAN);
-+	cu_bubble_fill(x + dot, base - cap * 2 / 3 - dot / 2, dot, dot, dot / 2, CU_TAN);
-+	cu_bubble_fill(x + dot, base - cap / 4 - dot / 2, dot, dot, dot / 2, CU_TAN);
-+	x += 3 * dot;
-+	x = k == 2 ? cu_draw2(fc, x, base, mins, CU_TAN) : cu_draw(fc, x, base, mins, CU_TAN);
-+	if (ampm[0])
-+		cu_draw(small, x + 6, base, ampm, CU_TAN);
-+	cu_text(L->small, cx, base + 26, date, CU_TAN, CU_CENTER, mw - 16);
-+	// The last call heard
-+	cu_bubble(mx, last_y, mw, last_h, 10, CU_BOX);
-+	const ui_logbook_t *e = ui_logbook_get(0);
-+	sb_init(&b, last, sizeof last);
-+	if (e != NULL) {
-+		cu_upper(last, sizeof last, e->who);
-+		cu_age(age, sizeof age, s->now_ms - e->ms, true);
-+		cu_upper(age, sizeof age, age);
-+		cu_text(L->tiny, mx + 12, last_y + 14, CU_ES("LAST HEARD", "\xDALTIMO O\xCD" "DO"), CU_DIM, CU_LEFT, mw / 2);
-+		cu_text(L->tiny, mx + mw - 12, last_y + 14, age, CU_DIM, CU_RIGHT, mw / 2);
-+		cu_text(L->small, mx + 12, last_y + 33, last, CU_TAN, CU_LEFT, mw - 24);
-+	} else {
-+		cu_text(L->small, cx, last_y + last_h / 2, CU_ES("NOTHING HEARD YET", "NADA O\xCD" "DO A\xDA" "N"), CU_DIM, CU_CENTER,
-+			mw - 24);
-+	}
-+	// The channel, where the bar's keys would be
-+	static char ch[CODEPLUG_NAME_LEN + 1];
-+	cu_upper(ch, sizeof ch, v->vfo ? "VFO" : v->ch.name);
-+	cu_bubble(CU_STRIP_X_PAD, bar_y, w - 2 * CU_STRIP_X_PAD, CU_BAR_H, 9, CU_BOX);
-+	cu_text(L->small, cx, bar_y + CU_BAR_H / 2, ch, CU_TAN, CU_CENTER, w - 28);
++	cu_text(L->tiny, cx, 200, status, CU_DIM, CU_CENTER, w - 16);
++	if (foot != NULL)
++		cu_text(L->tiny, cx, 222, foot, CU_DIM, CU_CENTER, w - 16);
++	cu_bar(s, "OK", "", CU_ES("BACK", "ATR\xC1S"));
++	ui_draw_banner(s);
 +	return true;
 +}
 +
++// ---- Capsule Buddy Alert card ---------------------------------------------------------------------------------------
++// A buddy keyed up: a card over the lower half with a gold star badge, "BUDDY ON THE AIR", the buddy large and the
++// channel, and the banner's countdown as a bar along its foot
++#define CU_GOLD		RGB565(255, 196, 0)
++static void cu_star(int cx, int cy, int r, color_t c)
++{
++	// a five-pointed star, filled row by row: a row is inside where it crosses the outline an odd number of times
++	static const int8_t pt[10][2] = { { 0, -100 }, { 24, -31 }, { 95, -31 }, { 38, 12 }, { 59, 81 },
++					  { 0, 38 }, { -59, 81 }, { -38, 12 }, { -95, -31 }, { -24, -31 } };
++	for (int y = -r; y <= r; y++) {
++		int xs[10], n = 0;
++		for (int i = 0; i < 10; i++) {
++			int x0 = pt[i][0] * r, y0 = pt[i][1] * r, x1 = pt[(i + 1) % 10][0] * r, y1 = pt[(i + 1) % 10][1] * r;
++			int yy = y * 100;
++			if ((y0 <= yy && y1 > yy) || (y1 <= yy && y0 > yy))
++				xs[n++] = (x0 + (yy - y0) * (x1 - x0) / (y1 - y0)) / 100;
++		}
++		for (int i = 0; i < n; i++)	// sort the crossings
++			for (int j = i + 1; j < n; j++)
++				if (xs[j] < xs[i]) { int t = xs[i]; xs[i] = xs[j]; xs[j] = t; }
++		for (int i = 0; i + 1 < n; i += 2)
++			gfx_fill(cx + xs[i], cy + y, xs[i + 1] - xs[i] + 1, 1, c);
++	}
++}
++
++static __attribute__((noinline)) bool cu_buddy_card(const ui_state_t *s)
++{
++	const ui_banner_t *bn = &s->banner;
++	const ui_layout_t *L = &ui_layout;
++	int w = gfx_width(), h = gfx_height();
++	int cw = w - 2 * CU_STRIP_X_PAD, ch = 132, x = CU_STRIP_X_PAD, y = h - CU_BAR_H - CU_STRIP_Y - CU_GAP - ch;
++	cu_bubble_fill(x, y, cw, ch, 14, CU_GOLD);
++	cu_bubble_fill(x + 3, y + 3, cw - 6, ch - 6, 12, CU_BOX);
++	int cx = w / 2;
++	cu_bubble_fill(cx - 22, y - 16, 44, 40, 20, CU_GOLD);	// the badge on the card's top edge
++	cu_star(cx, y + 4, 14, CU_ONCOL);
++	cu_text(L->tiny, cx, y + 38, CU_ES("BUDDY ON THE AIR", "AMIGO EN EL AIRE"), CU_GOLD, CU_CENTER, cw - 16);
++	char up[UI_BANNER_TEXT];
++	cu_upper(up, sizeof up, bn->title);
++	cu_text_px(36, cx, y + 70, up, CU_TAN, CU_CENTER, cw - 16);
++	cu_text(L->small, cx, y + 102, bn->text, CU_DIM, CU_CENTER, cw - 16);
++	uint32_t left = (int32_t)(bn->until_ms - s->now_ms) > 0 ? bn->until_ms - s->now_ms : 0;
++	int bw = cw - 40, lit = (int)((uint64_t)left * (uint32_t)bw / 8000u);
++	if (lit > bw)
++		lit = bw;
++	gfx_fill(x + 20, y + ch - 14, bw, 3, CU_LINE);
++	gfx_fill(x + 20, y + ch - 14, lit, 3, CU_GOLD);
++	return true;
++}
++
++// ---- Capsule transmit timer ring ----------------------------------------------------------------------------------
++// Settings > Display > Transmit timer ring: while transmitting, the main bubble's edge is a ring that runs down to the
++// time-out timer (red the time left, dim the time gone, from the top middle clockwise), and the time left at its top
++// left. With no time-out the time on air counts up and no ring is drawn
++static __attribute__((noinline)) void cu_tx_ring(const radio_view_t *v, int x, int y, int w, int h, int r)
++{
++	uint32_t el = v->tx_elapsed_ms / 1000u;
++	static char t[8];
++	sbuf_t b;
++	sb_init(&b, t, sizeof t);
++	sb_mmss(&b, v->tot_s ? (el < v->tot_s ? v->tot_s - el : 0) : el);
++	cu_text(ui_layout.tiny, x + 12, y + 10, t, CU_TXC, CU_LEFT, 60);
++	if (!v->tot_s)
++		return;
++	// The edge as a path from the top middle, clockwise, corners round: straight runs and quarter circles of radius r,
++	// a 4-pixel dot every pixel along it. Dim as far as the time gone, red for the time left
++	static const uint8_t qc[9] = { 255, 250, 236, 212, 181, 142, 98, 50, 0 };	// cos of 0..90 degrees in 8 steps
++	const int k = 4;
++	int run_h = w - 2 * r, run_v = h - 2 * r, arc = (r * 314 + 100) / 200;	// a quarter circle's length
++	int total = run_h + 2 * run_v + run_h + 4 * arc;
++	uint32_t ms = (uint32_t)v->tot_s * 1000u;
++	int gone = v->tx_elapsed_ms >= ms ? total : (int)((uint64_t)v->tx_elapsed_ms * (uint32_t)total / ms);
++	int rr = r - k / 2;	// the dots' centres run this far from the corner's centre, inside the bubble
++	int x0 = x + r, x1 = x + w - r - 1, y0 = y + r, y1 = y + h - r - 1;
++	for (int p = 0; p < total; p++) {
++		int q = (p + run_h / 2) % total, px, py;	// from the top left corner's end, clockwise
++		// the corners' centres: top right (x1, y0), bottom right (x1, y1), bottom left (x0, y1), top left (x0, y0)
++		if (q < run_h) { px = x0 + q; py = y + k / 2; }
++		else if ((q -= run_h) < arc) { int i = q * 8 / arc; px = x1 + qc[8 - i] * rr / 255; py = y0 - qc[i] * rr / 255; }
++		else if ((q -= arc) < run_v) { px = x + w - 1 - k / 2; py = y0 + q; }
++		else if ((q -= run_v) < arc) { int i = q * 8 / arc; px = x1 + qc[i] * rr / 255; py = y1 + qc[8 - i] * rr / 255; }
++		else if ((q -= arc) < run_h) { px = x1 - q; py = y + h - 1 - k / 2; }
++		else if ((q -= run_h) < arc) { int i = q * 8 / arc; px = x0 - qc[8 - i] * rr / 255; py = y1 + qc[i] * rr / 255; }
++		else if ((q -= arc) < run_v) { px = x + k / 2; py = y1 - q; }
++		else { q -= run_v; int i = q * 8 / arc; px = x0 - qc[i] * rr / 255; py = y0 - qc[8 - i] * rr / 255; }
++		gfx_fill(px - k / 2, py - k / 2, k, k, p < gone ? CU_DIM : CU_TXC);
++	}
++}
++
+ // The entry points are not inlined: merged into ui_draw_home, ui_draw_list and ui_draw_quick they grew those frames
+ // and the UI task's stack check (tools/stack_check.py) came out 32 bytes over
  static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_state_t *s)
- {
- 	cu_pal();
-+	if (ui_big_clock() && gfx_width() >= 200 && gfx_height() >= 300)
-+		return cu_clock(v, s);
- #if CONFIG_DUAL_WATCH
- 	if (s->dual.on)
- 		return false;	// the stock Home hands dual watch to ui_draw_home_dual, which this style also draws
-@@ -942,6 +1135,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -942,6 +1125,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  			}
  		}
  		rx = receiving;
@@ -476,16 +510,28 @@ index edd7495..ad66003 100644
  	}
  	(void)caller;
  
-@@ -1028,7 +1229,7 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -981,6 +1172,8 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+ 
+ 	int sq_y = my + mh - 16;
+ 	if (tx && !data) {
++		if (s->tx_ring)
++			cu_tx_ring(v, mx, my, mw, mh, 10);
+ 		cu_text_px(40, cx, my + 48, cu_tx_word(v), CU_TXC, CU_CENTER, inner);
+ 		cu_text(L->small, cx, my + 88, l1, CU_TAN, CU_CENTER, inner);
+ 		cu_text(L->small, cx, my + 118, fl, CU_TAN, CU_CENTER, inner);
+@@ -1028,7 +1221,10 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  			 receiving ? cu_rssi_segments(v->rssi_dbm, true) : 0, CU_RXC, CU_DIM);
  	}
  	cu_heard(v, s, heard_y, heard_rows);
 -	cu_bar(s, "MENU", "", "A/B");
-+	cu_bar(s, CU_ES("MENU", "MEN\xDA"), "", "A/B");
++	if (s->restricted)
++		cu_bar(s, CU_ES("FAVS", "FAVS"), CU_ES("RESTRICTED", "RESTRINGIDO"), "");
++	else
++		cu_bar(s, CU_ES("MENU", "MEN\xDA"), "", "A/B");
  	ui_draw_banner(s);
  	return true;
  }
-@@ -1106,7 +1307,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+@@ -1106,7 +1302,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
  	tt[0] = 0;
  	if (title != NULL)
  		cu_upper(tt, sizeof tt, title);
@@ -494,7 +540,7 @@ index edd7495..ad66003 100644
  	int cy = h - CU_BAR_H - CU_STRIP_Y + CU_BAR_H / 2;
  	if (first > 0)
  		for (int k = 0; k < 7; k++)
-@@ -1160,7 +1361,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
+@@ -1160,7 +1356,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
  		cu_upper(vup, sizeof vup, shown);
  		cu_text_px(40, x + tw / 2, y + th - th * 2 / 5, vup, fg, CU_CENTER, tw - 2);
  	}
@@ -538,21 +584,10 @@ index 9b33f42..7667980 100644
  typedef const char *tr_id_t;
  #define TR_NONE		((tr_id_t)0)
 diff --git a/core/ui/ui.c b/core/ui/ui.c
-index e22b688..0a74950 100644
+index e22b688..5056274 100644
 --- a/core/ui/ui.c
 +++ b/core/ui/ui.c
-@@ -81,7 +81,9 @@ static uint8_t backlight_target(uint32_t now)
- 	else if (since_radio < idle)
- 		idle = since_radio;
- 	// Dim and off times from the radio's settings (Display > Backlight Dim/Off), dimmer on a low battery
--	return radio_backlight_pct(ui_app_brightness(), idle);
-+	uint8_t pct = radio_backlight_pct(ui_app_brightness(), idle);
-+	uint8_t clock = ui_app_clock_backlight(now);	// Capsule big clock: dimmed, then off
-+	return clock < pct ? clock : pct;
- }
- 
- const char *ui_screen_name(void)
-@@ -116,7 +118,7 @@ static void ui_task(void *arg)
+@@ -116,7 +116,7 @@ static void ui_task(void *arg)
  
  	if (have_fb) {
  #if CONFIG_UI_KAWAII
@@ -562,22 +597,28 @@ index e22b688..0a74950 100644
  #if CONFIG_UI_COLOR
  		ui_theme_set((uint8_t)ui_svc_setting_get(UI_SET_THEME));
 diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
-index d981fa7..8f4c0c1 100644
+index d981fa7..c7964af 100644
 --- a/core/ui/ui_app.c
 +++ b/core/ui/ui_app.c
-@@ -67,6 +67,11 @@ static const radio_view_t *view;
+@@ -18,6 +18,7 @@
+ #include "ui_app.h"
+ #include "ui_nav.h"
+ #include "ui_svc.h"
++#include "codeplug/codeplug_kv.h"
+ #include "ui_svc_aprs.h"
+ #include "ui_screens.h"		// ui_layout_init: a line of Chinese needs a taller font
+ #include "fmt.h"
+@@ -67,6 +68,9 @@ static const radio_view_t *view;
  static const radio_view_t view_none;	// until the first tick (const: flash, not RAM)
  static ui_frame_t stack[UI_STACK_MAX];
  static uint8_t sp;			// stack[sp] is on screen; stack[0] is Home
 +#if CONFIG_UI_KAWAII
 +static uint8_t zs_style;		// Capsule zone styles (below)
 +#endif
-+static bool clock_on, clock_woke;	// Capsule big clock (below): on Home now; a key just put it away
-+static uint32_t clock_woke_ms;
  static uint32_t toast_until, entry_last, last_refresh, now;
  #if CONFIG_VOLUME_BAR
  static uint32_t volbar_until;
-@@ -240,7 +245,7 @@ static void home_restore_style(void)
+@@ -240,7 +244,7 @@ static void home_restore_style(void)
  {
  #if CONFIG_UI_KAWAII
      if (sp == 0)
@@ -586,7 +627,7 @@ index d981fa7..8f4c0c1 100644
  #endif
  }
  
-@@ -1429,7 +1434,7 @@ bool ui_home_key(const input_event_t *ev)
+@@ -1429,7 +1433,7 @@ bool ui_home_key(const input_event_t *ev)
  				ui_st.privacy = false;
  			ui_toast(TR(HOME_TOAST_CHANGES_UNDONE, "Changes undone"));
  #if CONFIG_DUAL_WATCH
@@ -595,7 +636,32 @@ index d981fa7..8f4c0c1 100644
  			ui_dual_ab_key();	// Custom style: BACK on Home is the A/B key (a toast when the watch is off)
  		} else if (ui_st.dual.on) {
  			ui_dual_back();
-@@ -2763,7 +2768,7 @@ void ui_app_init(void)
+@@ -1445,8 +1449,13 @@ bool ui_home_key(const input_event_t *ev)
+ 			entry_commit();		// # tunes the typed frequency, like OK
+ 		else if (ui_st.scanning)
+ 			ui_scan_actions();	// skip / stay / always skip (task-flows.md 11)
+-		else
+-			open_caller_actions();
++		else {
++			ui_buddy_t c;
++			if (ui_buddy_candidate(&c))
++				ui_push(SCR_BUDDY_ADD, 0);	// Capsule: # then OK adds the caller to Buddies
++			else
++				open_caller_actions();
++		}
+ 		return true;
+ 	case ACT_USER_1:
+ 	case ACT_USER_4:
+@@ -2755,7 +2764,7 @@ void ui_app_init(void)
+ 					  UI_SET_ALIAS_SHOW, UI_SET_PTT_LOCKED, UI_SET_HEAR_ALL_DEFAULT, UI_SET_MESSAGE_TONE,
+ 					  UI_SET_UPDOWN_HOME, UI_SET_LABEL_FIRST, UI_SET_LOW_BATTERY, UI_SET_AUTO_OFF_MIN, UI_SET_THEME, UI_SET_ACCENT,
+ 					  UI_SET_STRIP, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
+-					  UI_SET_KNOB_WHEN_LOCKED, UI_SET_HOME_ZONE,
++					  UI_SET_KNOB_WHEN_LOCKED, UI_SET_HOME_ZONE, UI_SET_TX_RING, UI_SET_RESTRICTED,
+ #if CONFIG_SCAN
+ 					  UI_SET_SCAN_CHANNEL_NUMBER,
+ #endif
+@@ -2763,7 +2772,7 @@ void ui_app_init(void)
  					  UI_SET_HOME_TEXT_COLOR,
  #endif
  #if CONFIG_UI_KAWAII
@@ -604,7 +670,16 @@ index d981fa7..8f4c0c1 100644
  #endif
  #if CONFIG_DUAL_WATCH
  					  UI_SET_DUAL_TALK_BACK, UI_SET_HOME_COMPACT_DUAL,
-@@ -2908,8 +2913,15 @@ void ui_apply_setting(uint8_t id, int32_t v)
+@@ -2874,6 +2883,8 @@ void ui_apply_setting(uint8_t id, int32_t v)
+ 	case UI_SET_HINTS: ui_st.hints = v != 0; break;
+ 	case UI_SET_LARGE_TEXT: ui_st.large_text = v != 0; break;
+ 	case UI_SET_HOME_ZONE: ui_st.home_no_zone = v == 0; break;
++	case UI_SET_TX_RING: ui_st.tx_ring = v != 0; break;
++	case UI_SET_RESTRICTED: ui_st.restricted = v != 0; break;
+ #if CONFIG_SCAN
+ 	case UI_SET_SCAN_CHANNEL_NUMBER: ui_st.home_no_scan_number = v == 0; break;
+ #endif
+@@ -2908,8 +2919,15 @@ void ui_apply_setting(uint8_t id, int32_t v)
  		ui_svc_ptt_block(ui_st.locked && !ui_st.ptt_locked);
  		break;
  #if CONFIG_UI_KAWAII
@@ -621,25 +696,70 @@ index d981fa7..8f4c0c1 100644
  		break;
  	case UI_SET_HOME_NAME_FIRST:
  		ui_home_name_first_set(v != 0);
-@@ -2997,6 +3009,17 @@ void ui_app_key(const input_event_t *ev)
- 		soft_off_exit();
+@@ -2983,8 +3001,53 @@ static void call_back_key(void)
+ #if CONFIG_STARTUP_PIN
+ static bool injected_action;
+ bool ui_key_is_injected(void) { return injected_action; }
++
+ #endif
+ 
++// ---- Capsule Restricted Mode ----
++// Home's OK opens Favorites, up and down step through them while on that zone, the volume key works; hold OK asks
++// the PIN to leave. Every other key on Home, and every screen but Favorites, the volume and the PIN, is closed
++void ui_restricted_unlock(void)
++{
++	ui_push(SCR_RESTRICT_PIN, 1);
++}
++
++static bool restricted_key(const input_event_t *ev)
++{
++	uint8_t scr = stack[sp].scr;
++	if (ev->action == ACT_VOLUME)
++		return false;
++	if (scr == SCR_RESTRICT_PIN || scr == SCR_VOLUME
++#if CONFIG_ZONE_EDIT
++	    || scr == SCR_FAVORITES
++#endif
++	    )
++		return false;
++	if (sp != 0) {
++		ui_go_home();	// a screen something else opened
++		return true;
++	}
++	bool press = ev->gesture == GESTURE_PRESS;
++	if (ev->action == ACT_SELECT && ev->gesture == GESTURE_LONG) {
++		ui_restricted_unlock();
++		return true;
++	}
++	if (ev->action == ACT_SELECT && press) {
++#if CONFIG_ZONE_EDIT
++		ui_push(SCR_FAVORITES, 0);
++#endif
++		return true;
++	}
++	if (is_nav(ev) && !view->vfo && strcmp(view->zone_name, "Favorites") == 0) {
++		for (int i = steps(ev); i > 0; i--)
++			radio_req_channel_step(nav_dir(ev));
++		return true;
++	}
++	if (press || ev->gesture == GESTURE_LONG || ev->action == ACT_ENC_STEP)
++		ui_toast(TR(RESTRICTED_TOAST_KEY, "Hold OK to unlock"));
++	return true;
++}
++
+ void ui_app_key(const input_event_t *ev)
+ {
+ #if CONFIG_STARTUP_PIN
+@@ -3078,6 +3141,8 @@ void ui_app_key(const input_event_t *ev)
  		return;
  	}
-+	// The big clock: a key brings Home back and does nothing else (its release too); PTT goes on to talk
-+	if ((clock_on || (clock_woke && now - clock_woke_ms < 600u)) && ev->action != ACT_PTT) {
-+		if (clock_on) {
-+			clock_on = false;
-+			clock_woke = true;
-+			clock_woke_ms = now;
-+			dirty = true;
-+		}
-+		last_key_ms = now;
+ #endif
++	if (ui_st.restricted && restricted_key(ev))
 +		return;
-+	}
- 	// A programmed home key (P1, P2: board.home_keys): its function on Home, its arrow everywhere else. Home is the
- 	// bottom of the stack, not while a frequency is typed there
- 	input_event_t home_ev;
-@@ -3144,7 +3167,7 @@ void ui_app_key(const input_event_t *ev)
+ 	// Long BACK = Home from anywhere; long CONTEXT = the talk target picker (P3; as the keycap and the AnyTone radios)
+ 	if (ev->action == ACT_BACK && ev->gesture == GESTURE_LONG) {
+ 		ui_go_home();
+@@ -3144,7 +3209,7 @@ void ui_app_key(const input_event_t *ev)
  			ui_dual_key();
  			return;
  		case ACT_AB:
@@ -648,7 +768,17 @@ index d981fa7..8f4c0c1 100644
  				// Custom style: SK2 changes the mode (the VFO's; a stored channel has its own)
  				if (view->vfo)
  					vfo_mode_next();
-@@ -3398,6 +3421,330 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
+@@ -3232,7 +3297,8 @@ void ui_app_key(const input_event_t *ev)
+ 	// A banner up: CONTEXT opens what it is about (not while a VFO frequency is typed: # tunes it, as OK)
+ 	if (!typing && !ui_st.entry && !(sp == 0 && ui_st.scanning) &&
+ 	    ui_st.banner.kind != UI_BANNER_NONE && ev->action == ACT_CONTEXT && ev->gesture == GESTURE_PRESS &&
+-			ui_st.banner.kind != UI_BANNER_RESULT && ui_st.banner.kind != UI_BANNER_INFO) {
++			ui_st.banner.kind != UI_BANNER_RESULT && ui_st.banner.kind != UI_BANNER_INFO &&
++			ui_st.banner.kind != UI_BANNER_BUDDY) {
+ 		banner_open();
+ 		return;
+ 	}
+@@ -3398,6 +3464,377 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
  }
  #endif
  
@@ -779,42 +909,6 @@ index d981fa7..8f4c0c1 100644
 +uint8_t ui_zone_style_now(void) { return 0; }
 +#endif
 +
-+// ======================= Capsule: big clock =======================
-+// With Settings > Display > Big clock on, Home a minute after the last key press (nothing heard or sent, no menu
-+// open) turns into a large clock: the GPS time moved by Clock offset, the date, the last call in the Logbook. A key
-+// press brings Home back and does nothing else; PTT, a call heard or a scan does too, and goes on as usual
-+#define BIG_CLOCK_MS	60000u
-+
-+bool ui_big_clock(void) { return clock_on; }
-+
-+// The backlight while the clock shows (ui.c backlight_target takes the lower of this and its own): the lowest level,
-+// and off once Clock screen off's minutes have gone by. 0xFF: no clock, no say
-+static uint32_t clock_since_ms;
-+
-+uint8_t ui_app_clock_backlight(uint32_t t)
-+{
-+	if (!clock_on)
-+		return 0xFFu;
-+	int32_t mins = ui_svc_setting_get(UI_SET_CLOCK_OFF);
-+	if (mins > 0 && t - clock_since_ms >= (uint32_t)mins * 60000u)
-+		return 0;
-+	return 10u;	// Brightness's lowest step
-+}
-+
-+static void clock_tick(const radio_view_t *v)
-+{
-+	bool quiet = v->state == RS_IDLE && sp == 0 && !ui_st.scanning && !ui_st.entry && ui_st.toast == NULL &&
-+		     ui_svc_setting_get(UI_SET_BIG_CLOCK) != 0;
-+	if (clock_on && !quiet) {
-+		clock_on = false;
-+		dirty = true;
-+	} else if (!clock_on && quiet && lock_armed && now - last_key_ms >= BIG_CLOCK_MS) {
-+		clock_on = true;
-+		clock_since_ms = now;
-+		dirty = true;
-+	}
-+}
-+
 +// ======================= Capsule: signal report and Logbook =======================
 +// After a call heard (squelch open at least 1.5 s), the hint row shows how strong it came in for a few seconds: the
 +// S-unit and the average in dBm (Settings > Display > Signal report turns it off). A digital call with a caller goes
@@ -938,6 +1032,87 @@ index d981fa7..8f4c0c1 100644
 +	logbook[0] = log_now;
 +}
 +
++// ---- Capsule Buddy Alert ----
++// A buddy's key-up chimes and shows the buddy card, once per buddy in BUDDY_QUIET_MS
++#define BUDDY_QUIET_MS	600000u
++#define BUDDY_RECENT_MS	120000u	// # offers to add the last caller this long after the call
++static uint32_t buddy_alerted[UI_BUDDY_MAX];	// by record (key - CODEPLUG_KEY_BUDDY): hal_millis() of its alert, 0 none
++static bool buddy_checked;	// this reception has been matched
++
++#if CONFIG_MDC1200
++static bool mdc_on(const radio_view_t *v)
++{
++	return v->ch.mode == RADIO_MODE_FM && v->ch.ani_type == CODEPLUG_ANI_MDC1200 &&
++	       (v->ch.ani_opts & CODEPLUG_ANI_DECODE) != 0;
++}
++
++static void mdc_label(char *out, size_t cap, uint16_t id)
++{
++	sbuf_t b;
++	sb_init(&b, out, cap);
++	sb_str(&b, "MDC ");
++	for (int sh = 12; sh >= 0; sh -= 4)
++		sb_chr(&b, "0123456789ABCDEF"[(id >> sh) & 0xFu]);
++}
++#endif
++
++// Who # on Home would add: the station being heard, else the last one heard in the last two minutes
++bool ui_buddy_candidate(ui_buddy_t *c)
++{
++	const radio_view_t *v = view;
++	memset(c, 0, sizeof *c);
++#if CONFIG_MDC1200
++	if (v != NULL && mdc_on(v) && v->mdc.last_ms != 0 && now - v->mdc.last_ms < BUDDY_RECENT_MS &&
++	    v->mdc.last_source != 0 && (v->state == RS_RX || logbook_n == 0 || v->mdc.last_ms >= logbook[0].ms)) {
++		c->kind = UI_BUDDY_MDC;
++		c->id = v->mdc.last_source;
++		mdc_label(c->label, sizeof c->label, (uint16_t)c->id);
++		return true;
++	}
++#endif
++	const ui_logbook_t *e = v != NULL && v->state == RS_RX && log_now.who[0] ? &log_now :
++				logbook_n != 0 && now - logbook[0].ms < BUDDY_RECENT_MS ? &logbook[0] : NULL;
++	if (e == NULL)
++		return false;
++	c->kind = e->src != 0 ? UI_BUDDY_DMR : UI_BUDDY_CALL;
++	c->id = e->src;
++	str_copy(c->label, sizeof c->label, e->who);
++	return true;
++}
++
++static void buddy_alert(const radio_view_t *v, int i)
++{
++	const ui_buddy_t *bd = ui_svc_buddy((uint8_t)i);
++	if (bd == NULL)
++		return;
++	uint8_t slot = (uint8_t)(bd->key - CODEPLUG_KEY_BUDDY);
++	if (slot >= UI_BUDDY_MAX || (buddy_alerted[slot] != 0 && now - buddy_alerted[slot] < BUDDY_QUIET_MS))
++		return;
++	buddy_alerted[slot] = now | 1u;
++	ui_svc_beep(UI_BEEP_CALL_ALERT);
++	vibrate(UI_VIBE_CALL);
++	banner(UI_BANNER_BUDDY, false, 0, bd->label, v->vfo ? "VFO" : v->ch.name);
++}
++
++static void buddy_match(const radio_view_t *v)
++{
++	if (buddy_checked || ui_svc_buddy_count() == 0)
++		return;
++	int i = -1;
++#if CONFIG_MDC1200
++	if (mdc_on(v) && v->mdc.source != 0 && v->mdc.last_ms >= signal_from)
++		i = ui_svc_buddy_find(UI_BUDDY_MDC, v->mdc.source, NULL);
++	else
++#endif
++	if (log_now.who[0] != '\0')
++		i = ui_svc_buddy_find(log_now.src != 0 ? UI_BUDDY_DMR : UI_BUDDY_CALL, log_now.src, log_now.who);
++	else
++		return;	// nobody decoded yet
++	buddy_checked = true;
++	if (i >= 0)
++		buddy_alert(v, i);
++}
++
 +static void signal_tick(const radio_view_t *v)
 +{
 +	if (v->state == RS_RX) {
@@ -947,6 +1122,7 @@ index d981fa7..8f4c0c1 100644
 +			signal_sum = 0;
 +			signal_sum_n = 0;
 +			memset(&log_now, 0, sizeof log_now);
++			buddy_checked = false;
 +		}
 +		if (v->rssi_dbm < 0 && signal_sum_n < 100000u) {
 +			signal_sum += v->rssi_dbm;
@@ -957,6 +1133,7 @@ index d981fa7..8f4c0c1 100644
 +			if (!log_caller(v))
 +				log_now = keep;	// a caller once decoded stays for the call
 +		}
++		buddy_match(v);
 +		return;
 +	}
 +	if (!signal_rx)
@@ -979,16 +1156,21 @@ index d981fa7..8f4c0c1 100644
  bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  {
  	static uint32_t serial_seen;
-@@ -3420,6 +3767,8 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+@@ -3420,6 +3857,13 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  #endif
  	ui_svc_poll();
  	ui_svc_keys_poll();
 +	signal_tick(v);
-+	clock_tick(v);
++	if (ui_svc_restricted_cps_take() && ui_st.restricted) {
++		// the forgotten-PIN way out: a computer opened a codeplug session (the web flasher, a CPS)
++		ui_svc_restricted_off();
++		ui_apply_setting(UI_SET_RESTRICTED, 0);
++		ui_toast(TR(RESTRICTED_TOAST_CPS, "Restricted Mode off: computer connected"));
++	}
  #if CONFIG_ZONE_EDIT
  	ui_svc_zone_poll();
  #endif
-@@ -3674,6 +4023,10 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+@@ -3674,6 +4118,10 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  			if ((ui_svc_features() & UI_FEAT_GPS) && ui_svc_setting_get(UI_SET_GPS) != 0)
  				ui_st.gps_status = ui_svc_position(&pos) && pos.fix ? UI_GPS_FIX : UI_GPS_SEARCHING;
  		}
@@ -1000,15 +1182,14 @@ index d981fa7..8f4c0c1 100644
  		last_refresh = now;
  		dirty = true;
 diff --git a/core/ui/ui_app.h b/core/ui/ui_app.h
-index 838b30a..09e0ec5 100644
+index 838b30a..33b20bd 100644
 --- a/core/ui/ui_app.h
 +++ b/core/ui/ui_app.h
-@@ -22,6 +22,8 @@ void ui_app_draw(void);
+@@ -22,6 +22,7 @@ void ui_app_draw(void);
  // Backlight percent the user chose (Quick settings / Settings > Display); the dim and off times are the radio's
  // settings (ui_svc_apply)
  uint8_t ui_app_brightness(void);
 +// Capsule big clock: the backlight it allows now (0xFF: no clock showing)
-+uint8_t ui_app_clock_backlight(uint32_t now);
  // CONFIG_BACKLIGHT_TEST: the percent the backlight tests hold the light at (the task writes no other), -1 when not held
  int16_t ui_app_backlight_hold(void);
  // The hold ended since the last call (then cleared): the task writes its own level again
@@ -1026,7 +1207,7 @@ index 7c74eec..e7cb110 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index d057f4b..b65b6c4 100644
+index d057f4b..8443972 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
 @@ -112,14 +112,16 @@ void item_num_set(ui_item_t *it, uint16_t n)
@@ -1093,7 +1274,7 @@ index d057f4b..b65b6c4 100644
  	.count = hub_count, .item = hub_item, .select = hub_select,
  };
  
-@@ -1259,6 +1268,262 @@ static const ui_scr_def_t recent_screen = {
+@@ -1259,6 +1268,470 @@ static const ui_scr_def_t recent_screen = {
  	.target = recent_target,
  };
  
@@ -1119,9 +1300,9 @@ index d057f4b..b65b6c4 100644
 +	return &log_recent;
 +}
 +
-+// Row 0 is Busiest talkgroups once anything is in the Logbook; the entries follow
-+#define LOG_ROW(i)	((uint16_t)((i) - 1u))
-+static uint16_t log_count(void) { return ui_logbook_count() != 0 ? (uint16_t)(ui_logbook_count() + 1u) : 0; }
++// Row 0 is Buddies, row 1 Busiest talkgroups once anything is in the Logbook; the entries follow
++#define LOG_ROW(i)	((uint16_t)((i) - 2u))
++static uint16_t log_count(void) { return ui_logbook_count() != 0 ? (uint16_t)(ui_logbook_count() + 2u) : 1; }
 +
 +// "14:32Z" from hhmmss
 +static void sb_utc_hm(sbuf_t *b, uint32_t hms)
@@ -1135,6 +1316,15 @@ index d057f4b..b65b6c4 100644
 +static void log_item(uint16_t i, ui_item_t *it)
 +{
 +	if (i == 0) {
++		str_copy(it->label, sizeof it->label, TR(TITLE_BUDDIES, "Buddies"));
++		if (ui_svc_buddy_count()) {
++			sbuf_t sb;
++			sb_init(&sb, it->value, sizeof it->value);
++			sb_u32(&sb, ui_svc_buddy_count(), 1);
++		}
++		return;
++	}
++	if (i == 1) {
 +		str_copy(it->label, sizeof it->label, TR(BUSY_TITLE, "Busiest talkgroups"));
 +		return;
 +	}
@@ -1154,8 +1344,207 @@ index d057f4b..b65b6c4 100644
 +static void log_select(uint16_t i, bool hold)
 +{
 +	(void)hold;
-+	ui_push(i == 0 ? SCR_BUSY_TGS : SCR_LOGBOOK_ENTRY, i == 0 ? 0 : LOG_ROW(i));
++	if (i == 0)
++		ui_push(SCR_BUDDIES, 0);
++	else
++		ui_push(i == 1 ? SCR_BUSY_TGS : SCR_LOGBOOK_ENTRY, i == 1 ? 0 : LOG_ROW(i));
 +}
++
++// ======================= Capsule Buddies =======================
++
++static const char *buddy_kind(uint8_t kind)
++{
++	return kind == UI_BUDDY_DMR ? "DMR" : kind == UI_BUDDY_MDC ? "MDC" : TR(BUDDY_KIND_CALL, "Call");
++}
++
++static uint16_t buddies_count(void) { return (uint16_t)(ui_svc_buddy_count() + 1u); }
++
++static void buddies_item(uint16_t i, ui_item_t *it)
++{
++	if (i == 0) {
++		str_copy(it->label, sizeof it->label, TR(BUDDY_ROW_HOW, "Add: # while they talk"));
++		it->flags |= UI_ITEM_DIM;
++		return;
++	}
++	const ui_buddy_t *b = ui_svc_buddy((uint8_t)(i - 1u));
++	if (b == NULL)
++		return;
++	item_num(it, i);
++	str_copy(it->label, sizeof it->label, b->label);
++	sbuf_t sb;
++	sb_init(&sb, it->value, sizeof it->value);
++	sb_str(&sb, buddy_kind(b->kind));
++	char num[12];
++	sbuf_t nb;
++	sb_init(&nb, num, sizeof num);
++	sb_u32(&nb, b->id, 1);
++	if (b->kind == UI_BUDDY_DMR && strcmp(num, b->label) != 0) {
++		sb_chr(&sb, ' ');
++		sb_str(&sb, num);
++	}
++}
++
++static void buddies_select(uint16_t i, bool hold)
++{
++	if (i == 0) {
++		ui_toast(TR(BUDDY_TOAST_HOW, "Press # while a station talks, then OK"));
++		return;
++	}
++	if (!hold) {
++		ui_toast(TR(BUDDY_TOAST_HOLD, "Hold OK to remove"));
++		return;
++	}
++	if (ui_svc_buddy_remove((uint8_t)(i - 1u)))
++		ui_toast(TR(BUDDY_TOAST_REMOVED, "Removed from Buddies"));
++	else
++		ui_toast(TR(FAV_TOAST_BUSY, "Saving, try again"));
++}
++
++static const ui_scr_def_t buddies_screen = {
++	.name = "buddies", .flags = SF_LIST | SF_NUMBERED | SF_FIELD, .prefix = TRN(TITLE_BUDDIES, "Buddies"),
++	.hint = TRN(BUDDY_HINT, TEXT_ALT_OPEN "hold OK remove  Back" TEXT_ALT_NEXT "hold OK remove" TEXT_ALT_CLOSE),
++	.count = buddies_count, .item = buddies_item, .select = buddies_select,
++};
++
++// # on Home with a caller heard: row 0 adds them (or takes them out), row 1 is the caller actions # used to open
++static ui_buddy_t badd;
++static int badd_at;	// their index in Buddies, -1 not a buddy
++
++static uint16_t badd_count(void)
++{
++	if (!ui_buddy_candidate(&badd))
++		return 0;
++	badd_at = ui_svc_buddy_find(badd.kind, badd.id, badd.label);
++	return 2;
++}
++
++static void badd_item(uint16_t i, ui_item_t *it)
++{
++	if (i == 0) {
++		str_copy(it->label, sizeof it->label, badd_at >= 0 ? TR(BUDDY_ROW_REMOVE, "Remove from Buddies") :
++			TR(BUDDY_ROW_ADD, "Add to Buddies"));
++		str_copy(it->value, sizeof it->value, badd.label);
++	} else {
++		str_copy(it->label, sizeof it->label, TR(BUDDY_ROW_ACTIONS, "Caller actions"));
++	}
++}
++
++static void badd_select(uint16_t i, bool hold)
++{
++	(void)hold;
++	if (i == 1) {
++		ui_pop();
++		ui_open_caller_actions();
++		return;
++	}
++	if (badd_at >= 0) {
++		if (ui_svc_buddy_remove((uint8_t)badd_at))
++			ui_toast(TR(BUDDY_TOAST_REMOVED, "Removed from Buddies"));
++	} else if (ui_svc_buddy_count() >= UI_BUDDY_MAX) {
++		ui_toast(TR(BUDDY_TOAST_FULL, "Buddies full: remove one first"));
++		return;
++	} else if (ui_svc_buddy_add(badd.kind, badd.id, badd.label)) {
++		ui_toast(TR(BUDDY_TOAST_ADDED, "Added to Buddies"));
++	} else {
++		ui_toast(TR(FAV_TOAST_BUSY, "Saving, try again"));
++		return;
++	}
++	ui_pop();
++}
++
++static const ui_scr_def_t buddy_add_screen = {
++	.name = "buddy-add", .flags = SF_LIST | SF_FIELD, .prefix = TRN(TITLE_BUDDIES, "Buddies"),
++	.hint = TRN(HINT_OK_BACK, "OK  Back"),
++	.count = badd_count, .item = badd_item, .select = badd_select,
++};
++
++// ======================= Capsule Restricted Mode PIN =======================
++// arg 0: turning the mode on, a new four-digit PIN typed twice; arg 1: unlocking, the PIN once. Five wrong in a row
++// wait 30 s. A forgotten PIN: connect the radio to the web flasher (any codeplug session turns the mode off)
++static struct {
++	char in[5], first[5];
++	uint8_t n, tries;
++	bool again;
++	uint32_t wait_until;
++} rpin;
++
++static void rpin_draw(void)
++{
++	bool unlock = ui_frame()->arg != 0;
++	const char *st = rpin.wait_until && (int32_t)(ui_st.now_ms - rpin.wait_until) < 0 ?
++		TR(PIN_RETRY_LATER, "Wait before retrying") : TR(PIN_FOUR_HINT, "4 digits then OK");
++	ui_draw_pin4(TR(TITLE_RESTRICTED, "Restricted Mode"), unlock ? TR(RPIN_UNLOCK, "PIN to unlock") :
++		rpin.again ? TR(PIN_ENTER_AGAIN, "Repeat new PIN") : TR(RPIN_NEW, "Choose a 4-digit PIN"), rpin.n, st,
++		unlock ? NULL : TR(RPIN_FORGOT, "Forgot? Use web flasher"));
++}
++
++static void rpin_enter(void)
++{
++	memset(&rpin, 0, sizeof rpin);
++}
++
++static bool rpin_key(const input_event_t *ev)
++{
++	if (ev->gesture != GESTURE_PRESS)
++		return false;
++	if (rpin.wait_until && (int32_t)(ui_st.now_ms - rpin.wait_until) < 0)
++		return ev->action != ACT_BACK;
++	if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
++		if (rpin.n < 4)
++			rpin.in[rpin.n++] = (char)('0' + (ev->action - ACT_DIGIT_0));
++		rpin.in[rpin.n] = 0;
++		return true;
++	}
++	if (ev->action == ACT_BACK && rpin.n) {
++		rpin.in[--rpin.n] = 0;
++		return true;
++	}
++	if (ev->action != ACT_SELECT)
++		return false;
++	if (rpin.n != 4) {
++		ui_toast(TR(PIN_FOUR_HINT, "4 digits then OK"));
++		return true;
++	}
++	rpin.n = 0;
++	if (ui_frame()->arg != 0) {
++		if (!ui_svc_restricted_check(rpin.in)) {
++			memset(rpin.in, 0, sizeof rpin.in);
++			if (++rpin.tries >= 5) {
++				rpin.tries = 0;
++				rpin.wait_until = (ui_st.now_ms + 30000u) | 1u;
++			}
++			ui_toast(TR(PIN_WRONG, "Incorrect PIN"));
++			return true;
++		}
++		ui_svc_restricted_off();
++		ui_apply_setting(UI_SET_RESTRICTED, 0);
++		ui_go_home();
++		ui_toast(TR(RESTRICTED_TOAST_OFF, "Restricted Mode off"));
++		return true;
++	}
++	if (!rpin.again) {
++		memcpy(rpin.first, rpin.in, sizeof rpin.first);
++		memset(rpin.in, 0, sizeof rpin.in);
++		rpin.again = true;
++		return true;
++	}
++	if (memcmp(rpin.first, rpin.in, 4) != 0) {
++		memset(&rpin, 0, sizeof rpin);
++		ui_toast(TR(PIN_MISMATCH, "PINs do not match"));
++		return true;
++	}
++	ui_svc_restricted_on(rpin.in);
++	memset(&rpin, 0, sizeof rpin);
++	ui_apply_setting(UI_SET_RESTRICTED, 1);
++	ui_go_home();
++	ui_toast(TR(RESTRICTED_TOAST_ON, "Restricted Mode on"));
++	return true;
++}
++
++static const ui_scr_def_t restrict_pin_screen = {
++	.name = "restricted-pin", .flags = SF_NO_STRIP, .draw = rpin_draw, .key = rpin_key, .enter = rpin_enter,
++	.leave = rpin_enter,
++};
 +
 +// i: the entry's index in the Logbook
 +static bool log_entry_as_target(uint16_t i, ui_target_t *t)
@@ -1356,7 +1745,7 @@ index d057f4b..b65b6c4 100644
  // ======================= Channels: VFO, the zones; a zone's channels =======================
  
  #define CH_VFO	((CONFIG_VFO_FM || CONFIG_VFO_DMR) ? 1u : 0u)	// raw row 0 is the VFO when it is built
-@@ -2978,6 +3243,141 @@ static const ui_scr_def_t chlist_screen = {
+@@ -2978,6 +3451,145 @@ static const ui_scr_def_t chlist_screen = {
  		.raw_each = chlist_raw_each, .raw_used = chlist_raw_used },
  };
  
@@ -1462,6 +1851,10 @@ index d057f4b..b65b6c4 100644
 +
 +static void fav_select(uint16_t i, bool hold)
 +{
++	if (ui_st.restricted && (i == 0 || hold)) {
++		ui_toast(TR(RESTRICTED_TOAST_FAV, "Restricted Mode: OK picks a channel"));
++		return;
++	}
 +	if (i == 0) {
 +		fav_add_current();
 +		return;
@@ -1498,37 +1891,39 @@ index d057f4b..b65b6c4 100644
  // ======================= One channel's settings, edited in place (ui.md 2.1) =======================
  // Without CONFIG_CHANNEL_EDIT the rows are read only and OK goes to the channel
  
-@@ -9019,7 +9419,7 @@ static const ui_scr_def_t tone_scan_screen = {
+@@ -9019,7 +9631,7 @@ static const ui_scr_def_t tone_scan_screen = {
  typedef enum { ST_TOGGLE, ST_LIST, ST_NUMBER, ST_ACTION } set_type_t;
  enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_CRASH, SA_LANGUAGE, SA_HARDWARE, SA_FIXED_POS, SA_DATA_SERVICES,
         SA_BL_TEST, SA_PIN_CHANGE, SA_PIN_REMOVE, SA_PIN_CPS_SETUP, SA_PIN_CPS_ACCESS, SA_READ_PIN_SET, SA_READ_PIN_REMOVE, SA_SAVE_GPS_POS, SA_DSTAR_MESSAGE,
 -       SA_CHANNEL_KEY };
-+       SA_CHANNEL_KEY, SA_ZONE_STYLES_RESET };
++       SA_CHANNEL_KEY, SA_ZONE_STYLES_RESET, SA_RESTRICTED };
  
  typedef struct {
  	tr_id_t name;			// TRN; TR_NONE for a key's row (set_name)
-@@ -9060,7 +9460,7 @@ static const tr_id_t n_backlight[] = { TRX(SET_VALUE_BACKLIGHT_5S_20S, "5s/20s")
+@@ -9060,7 +9672,8 @@ static const tr_id_t n_backlight[] = { TRX(SET_VALUE_BACKLIGHT_5S_20S, "5s/20s")
  #if CONFIG_UI_KAWAII
  static const int16_t v_style[] = { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY, UI_STYLE_CUSTOM, UI_STYLE_CUSTOM_TAN, UI_STYLE_CUSTOM_OLIVE, UI_STYLE_CUSTOM_NAVY, UI_STYLE_CUSTOM_DARK,
  	UI_STYLE_CUSTOM_PURPLE, UI_STYLE_CUSTOM_BLUE, UI_STYLE_CUSTOM_GRAY, UI_STYLE_CUSTOM_GREEN, UI_STYLE_CUSTOM_SKY, UI_STYLE_CUSTOM_RWB, UI_STYLE_CUSTOM_OU,
 -	UI_STYLE_CUSTOM_MATRIX, UI_STYLE_CUSTOM_REDLINE };
-+	UI_STYLE_CUSTOM_MATRIX, UI_STYLE_CUSTOM_REDLINE, UI_STYLE_CUSTOM_MONO };
++	UI_STYLE_CUSTOM_MATRIX, UI_STYLE_CUSTOM_REDLINE, UI_STYLE_CUSTOM_MONO,
++	UI_STYLE_CUSTOM_DRIVE_DARK, UI_STYLE_CUSTOM_DRIVE_LIGHT };
  static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_VALUE_STYLE_CLASSIC, "RadioFoundry"),
  	TRN(SET_VALUE_STYLE_CENTERED, "Centered Home"), TRX(SET_VALUE_STYLE_FACTORY, "Factory Classic"),
  	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
-@@ -9071,7 +9471,33 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
+@@ -9071,7 +9684,36 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
  	TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
 -	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline") };
 +	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline"),
-+	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono") };
++	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono"), TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"),
++	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
 +// Capsule Auto Night Style: Off, or the Bubble style to use from sunset to sunrise (UI_STYLE_* + 1)
 +static const int16_t v_night[] = { 0, UI_STYLE_CUSTOM + 1, UI_STYLE_CUSTOM_TAN + 1, UI_STYLE_CUSTOM_OLIVE + 1,
 +	UI_STYLE_CUSTOM_NAVY + 1, UI_STYLE_CUSTOM_DARK + 1, UI_STYLE_CUSTOM_PURPLE + 1, UI_STYLE_CUSTOM_BLUE + 1,
 +	UI_STYLE_CUSTOM_GRAY + 1, UI_STYLE_CUSTOM_GREEN + 1, UI_STYLE_CUSTOM_SKY + 1, UI_STYLE_CUSTOM_RWB + 1,
 +	UI_STYLE_CUSTOM_OU + 1, UI_STYLE_CUSTOM_MATRIX + 1, UI_STYLE_CUSTOM_REDLINE + 1,
-+	UI_STYLE_CUSTOM_MONO + 1 };
++	UI_STYLE_CUSTOM_MONO + 1, UI_STYLE_CUSTOM_DRIVE_DARK + 1, UI_STYLE_CUSTOM_DRIVE_LIGHT + 1 };
 +static const tr_id_t n_night[] = { TRN(VALUE_OFF, "Off"),
 +	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_OLIVE, "Olive"), TRX(SET_VALUE_STYLE_CUSTOM_NAVY, "Navy"),
@@ -1537,7 +1932,8 @@ index d057f4b..b65b6c4 100644
 +	TRX(SET_VALUE_STYLE_CUSTOM_GREEN, "Green"), TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"), TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline"),
-+	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono") };
++	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono"), TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"),
++	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
 +// Capsule zone styles: Same (the Visual style), or this zone's own (UI_STYLE_* + 1, the values of v_night)
 +static const tr_id_t n_zone_style[] = { TRN(SET_VALUE_ZONE_STYLE_SAME, "Same"),
 +	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
@@ -1547,26 +1943,12 @@ index d057f4b..b65b6c4 100644
 +	TRX(SET_VALUE_STYLE_CUSTOM_GREEN, "Green"), TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"), TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline"),
-+	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono") };
++	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono"), TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"),
++	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
  #endif
  static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
  	UI_THEME_BLACK_ORANGE };
-@@ -9288,6 +9714,14 @@ static const int16_t v_ptype[] = { 0, 1, 2 };	// dmrPrivacyType_t
- static const tr_id_t n_ptype[] = { TRN(VALUE_OFF, "Off"), TRX(VALUE_MOTOROLA, "Motorola"),
- 	TRX(SET_VALUE_KEY_TYPE_ANYTONE, "Anytone") };
- 
-+// Capsule big clock: off, or the time 12- or 24-hour
-+static const int16_t v_big_clock[] = { 0, 1, 2 };
-+static const tr_id_t n_big_clock[] = { TRN(VALUE_OFF, "Off"), TRN(SET_VALUE_CLOCK_12H, "12-hour"),
-+	TRN(SET_VALUE_CLOCK_24H, "24-hour") };
-+
-+static const int16_t v_clock_off[] = { 5, 10, 20, 30, 0 };	// minutes, 0 never
-+static const tr_id_t n_clock_off[] = { TRN(VALUE_5_MIN, "5 min"), TRN(VALUE_10_MIN, "10 min"), TRN(VALUE_20_MIN, "20 min"),
-+	TRN(VALUE_30_MIN, "30 min"), TRN(VALUE_NEVER, "Never") };
- #define TOGGLE(nm, syn_, sid) { nm, syn_, ST_TOGGLE, sid, 0, { { 0, 1, 1, NULL } } }
- #define NUMBER(nm, syn_, sid, lo, hi, st, u) { nm, syn_, ST_NUMBER, sid, 0, { { lo, hi, st, u } } }
- #define LIST(nm, syn_, sid, v, nms) { nm, syn_, ST_LIST, sid, sizeof v / sizeof v[0], { .values = v, .names = nms } }
-@@ -9392,6 +9826,17 @@ static const set_item_t s_display[] = {
+@@ -9392,6 +10034,14 @@ static const set_item_t s_display[] = {
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home estilo", UI_SET_CLASSIC_STYLE,
  		v_style, n_style),
@@ -1576,15 +1958,20 @@ index d057f4b..b65b6c4 100644
 +	ACTION(TRN(SET_LABEL_ZONE_STYLES_RESET, "Reset all zone styles"), "zone styles same clear", SA_ZONE_STYLES_RESET),
 +#endif
 +	TOGGLE(TRN(SET_LABEL_SIGNAL_REPORT, "Signal report"), "strength rssi s-meter after call", UI_SET_SIGNAL_REPORT),
-+	LIST(TRN(SET_LABEL_BIG_CLOCK, "Big clock"), "clock time idle desk", UI_SET_BIG_CLOCK, v_big_clock, n_big_clock),
-+	NUMBER(TRN(SET_LABEL_CLOCK_OFFSET, "Clock offset"), "time zone utc hours", UI_SET_CLOCK_OFFSET, -12, 14, 1, " h"),
-+	LIST(TRN(SET_LABEL_CLOCK_OFF, "Clock screen off"), "clock backlight dark battery", UI_SET_CLOCK_OFF, v_clock_off,
-+		n_clock_off),
++	TOGGLE(TRN(SET_LABEL_TX_RING, "Transmit timer ring"), "tx time-out countdown timer", UI_SET_TX_RING),
 +#if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
  	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
-@@ -10226,6 +10671,14 @@ static void group_select(uint16_t i, bool hold)
+@@ -9592,6 +10242,7 @@ static const set_item_t s_keys[] = {
+ };
+ static const set_item_t s_my_radio[] = {
+ 	ACTION(TRN(SET_ROW_DMR_ID_NAME_SPLASH, "DMR ID, name, splash"), "callsign boot inicio arranque", SA_MY_RADIO),
++	ACTION(TRN(TITLE_RESTRICTED, "Restricted Mode"), "kid child simple lock favorites pin", SA_RESTRICTED),
+ #if CONFIG_STARTUP_PIN
+ 	ACTION(TRN(PIN_MENU_CHANGE, "Set or change startup PIN"), "password security", SA_PIN_CHANGE),
+ 	ACTION(TRN(PIN_MENU_REMOVE, "Remove startup PIN"), "password security", SA_PIN_REMOVE),
+@@ -10226,6 +10877,14 @@ static void group_select(uint16_t i, bool hold)
  		case SA_DIAG: ui_push(SCR_DIAG, 0); break;
  #endif
  		case SA_FIRMWARE: ui_push(SCR_ABOUT, 0); break;
@@ -1599,35 +1986,57 @@ index d057f4b..b65b6c4 100644
  		case SA_CODEPLUG: ui_push(SCR_INFO, INFO_CODEPLUG); break;
  		case SA_MY_RADIO: ui_push(SCR_DMR_ID, 0); break;
  #if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
-@@ -11043,6 +11496,10 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+@@ -10243,6 +10902,7 @@ static void group_select(uint16_t i, bool hold)
+ 		case SA_PIN_CPS_SETUP: ui_pin_menu(UI_PIN_PROGRAMMING_SETUP); break;
+ 		case SA_PIN_CPS_ACCESS: ui_pin_menu(UI_PIN_PROGRAMMING_ACCESS); break;
+ #endif
++		case SA_RESTRICTED: ui_push(SCR_RESTRICT_PIN, 0); break;
+ 		case SA_RESET: ui_push(SCR_CONFIRM, 0); break;
+ 		case SA_LANGUAGE: ui_push(SCR_LANGUAGE, 0); break;
+ #if CONFIG_DMR_PRIVACY && CONFIG_CHANNEL_EDIT
+@@ -11043,6 +11703,11 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
  	[SCR_MESSAGES] = &messages_screen, [SCR_MESSAGE] = &message_screen, [SCR_COMPOSE] = &compose_screen,
  	[SCR_MESSAGE_READ] = &message_read_screen,
  	[SCR_RECENT] = &recent_screen, [SCR_ZONES] = &channels_screen, [SCR_ZONE] = &zone_screen,
 +#if CONFIG_ZONE_EDIT
 +	[SCR_FAVORITES] = &favorites_screen,
 +#endif
++	[SCR_BUDDY_ADD] = &buddy_add_screen, [SCR_BUDDIES] = &buddies_screen, [SCR_RESTRICT_PIN] = &restrict_pin_screen,
 +	[SCR_LOGBOOK] = &logbook_screen, [SCR_LOGBOOK_ENTRY] = &logbook_entry_screen, [SCR_BUSY_TGS] = &busy_screen,
  	#if CONFIG_MONITOR_SCAN
  	[SCR_AUTO_SITE] = &auto_site_screen,
  #endif
 diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
-index 81073bd..91b6110 100644
+index 81073bd..6666f72 100644
 --- a/core/ui/ui_nav.h
 +++ b/core/ui/ui_nav.h
-@@ -84,6 +84,12 @@ typedef enum {
- #endif
+@@ -85,6 +85,15 @@ typedef enum {
  #if CONFIG_MONITOR_SCAN
  	SCR_AUTO_SITE,
-+#endif
+ #endif
 +	SCR_LOGBOOK,			// Capsule Logbook (hub 3): every digital call heard, all modes
 +	SCR_LOGBOOK_ENTRY,		// one Logbook entry's details (arg: its index)
 +	SCR_BUSY_TGS,			// Logbook, Busiest talkgroups: the last hour's DMR group calls by talkgroup
 +#if CONFIG_ZONE_EDIT
 +	SCR_FAVORITES,			// Capsule Favorites (hub 4): up to 8 channels, OK tunes
- #endif
++#endif
++	SCR_BUDDY_ADD,			// Capsule: # on Home with a caller heard: add or remove them as a buddy, or their actions
++	SCR_BUDDIES,			// Capsule Buddies (Logbook row 0): the list, hold OK removes
++	SCR_RESTRICT_PIN,		// Capsule Restricted Mode's PIN (arg 0: a new one, turning it on; 1: unlock)
  	SCR_COUNT
  } ui_scr_t;
-@@ -262,6 +268,24 @@ void ui_open_dmr_dial(const char *digits);
+ 
+@@ -208,6 +217,9 @@ void ui_scan_toggle(void);
+ void ui_scan_actions(void);
+ // Actions for the last caller (CONTEXT on Home), or a toast when there is none
+ void ui_open_caller_actions(void);
++// Capsule Buddy Alert: who # on Home would add (the station heard, or the last one in two minutes)
++bool ui_buddy_candidate(ui_buddy_t *c);
++void ui_restricted_unlock(void);	// Restricted Mode: Home's hold OK, the PIN to leave it
+ // A list row's number key ('1'..'9', '0')
+ void item_num_set(ui_item_t *it, uint16_t n);
+ 
+@@ -262,6 +274,24 @@ void ui_open_dmr_dial(const char *digits);
  #endif
  const char *ui_find_query(void);
  
@@ -1653,10 +2062,85 @@ index 81073bd..91b6110 100644
  #define UI_RECENT_MAX	12
  typedef struct {
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index 8185181..efa5eef 100644
+index 8185181..71ff335 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
-@@ -5498,10 +5498,11 @@ static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, c
+@@ -63,6 +63,10 @@ static void custom_palette(void);
+ static bool cu_home(const radio_view_t *v, const ui_state_t *s);
+ static bool cu_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l);
+ static bool cu_quick(const radio_view_t *v, const ui_state_t *s);
++static bool cu_buddy_card(const ui_state_t *s);
++static bool cu_pin4(const ui_state_t *s, const char *title, const char *prompt, int typed, const char *status,
++	const char *foot);
++
+ #if CONFIG_DUAL_WATCH
+ static bool cu_home_dual(const radio_view_t *v, const ui_state_t *s);
+ #endif
+@@ -179,6 +183,34 @@ static void kawaii_boot(const char *board_name, const char *version, const char
+ #define kawaii() false
+ #define centered_home() false
+ #endif
++// Capsule Restricted Mode's PIN screen: the Bubble look in the custom styles, else a plain one
++void ui_draw_pin4(const char *title, const char *prompt, int typed, const char *status, const char *foot)
++{
++#if CONFIG_UI_KAWAII
++	if (custom_ui_enabled() && cu_pin4(&ui_st, title, prompt, typed, status, foot))
++		return;
++#endif
++	const font_t *f = ui_layout.small;
++	int w = gfx_width(), h = gfx_height();
++	char mask[8];
++	for (int i = 0; i < 4; i++) {
++		mask[2 * i] = i < typed ? '*' : '_';
++		mask[2 * i + 1] = ' ';
++	}
++	mask[7] = 0;
++	gfx_clear(ui_col.bg);
++	gfx_text(f, (w - gfx_text_width(f, title)) / 2, h / 10, title, ui_col.dim);
++	gfx_text(f, (w - gfx_text_width(f, prompt)) / 2, h / 4, prompt, ui_col.fg);
++	gfx_text(ui_layout.medium, (w - gfx_text_width(ui_layout.medium, mask)) / 2, h / 2, mask, ui_col.fg);
++	gfx_text(f, (w - gfx_text_width(f, status)) / 2, h - 2 * f->h - 4, status, ui_col.dim);
++	if (foot != NULL) {
++		char fit[64];
++		gfx_text_fit(f, foot, w, fit, sizeof fit);
++		gfx_text(f, (w - gfx_text_width(f, fit)) / 2, h - f->h - 2, fit, ui_col.dim);
++	}
++	ui_draw_banner(&ui_st);
++}
++
+ 
+ static const color_t acc[UI_ACCENT_COUNT] = {
+ 	[UI_ACCENT_DEFAULT] = RGB565(216, 216, 216),
+@@ -3382,6 +3414,8 @@ static const char *home_hint(const radio_view_t *v, const ui_state_t *s)
+ 		return deny_action(v);
+ 	if (s->entry)
+ 		return TR(FREQ_HINT_ENTRY, "OK tune  Back delete");
++	if (s->restricted)
++		return TR(RESTRICTED_HINT, TEXT_ALT_OPEN "Restricted: OK Favorites" TEXT_ALT_NEXT "Restricted" TEXT_ALT_CLOSE);
+ 	if (s->locked)
+ 		return TR(LOCK_HINT_HOLD_STAR, TEXT_ALT_OPEN "Keys locked: hold * to unlock"
+ 			TEXT_ALT_NEXT "Locked: hold * to unlock" TEXT_ALT_CLOSE);
+@@ -4857,6 +4891,8 @@ static const char *dual_hint(const radio_view_t *v, const ui_state_t *s)
+ 		return deny_action(v);
+ 	if (s->entry)
+ 		return TR(FREQ_HINT_ENTRY, "OK tune  Back delete");
++	if (s->restricted)
++		return TR(RESTRICTED_HINT, TEXT_ALT_OPEN "Restricted: OK Favorites" TEXT_ALT_NEXT "Restricted" TEXT_ALT_CLOSE);
+ 	if (s->locked)
+ 		return TR(LOCK_HINT_HOLD_STAR, TEXT_ALT_OPEN "Keys locked: hold * to unlock"
+ 			TEXT_ALT_NEXT "Locked: hold * to unlock" TEXT_ALT_CLOSE);
+@@ -5095,6 +5131,10 @@ void ui_draw_banner(const ui_state_t *s)
+ 	const ui_banner_t *bn = &s->banner;
+ 	if (bn->kind == UI_BANNER_NONE)
+ 		return;
++#if CONFIG_UI_KAWAII
++	if (bn->kind == UI_BANNER_BUDDY && custom_ui_enabled() && cu_buddy_card(s))
++		return;
++#endif
+ 	const ui_layout_t *L = &ui_layout;
+ 	const font_t *f = L->small;
+ 	int w = gfx_width();
+@@ -5498,10 +5538,11 @@ static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, c
      case '1': idx = 0; break;
      case '2': idx = 1; break;
      case '3': idx = 2; break;
@@ -1673,44 +2157,68 @@ index 8185181..efa5eef 100644
      }
      int sz = row_h - 2;
 diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
-index 38086d4..0b843b4 100644
+index 38086d4..77cc352 100644
 --- a/core/ui/ui_screens.h
 +++ b/core/ui/ui_screens.h
-@@ -224,6 +224,10 @@ extern ui_colors_t ui_col;
+@@ -41,6 +41,7 @@ typedef enum {
+ 	UI_BANNER_RESULT,	// result of something we sent (radio check answered, message delivered, ...)
+ 	UI_BANNER_INFO,		// anything else ("Hotspot started by host. Back to stop.")
+ 	UI_BANNER_ZONE_OFFER,	// another radio offers a zone or channel: CONTEXT opens the offer
++	UI_BANNER_BUDDY,	// Capsule: a buddy keyed up (title: the buddy, text: the channel)
+ } ui_banner_kind_t;
+ 
+ typedef struct {
+@@ -140,6 +141,7 @@ typedef struct {
+ 	bool hints;		// the hint row is shown (Settings > Display)
+ 	bool large_text;	// Home shows only the channel and the talk target (Settings > Display)
+ 	bool home_no_zone, home_compact_dual;
++	bool tx_ring, restricted;	// Capsule: the transmit timer ring; Restricted Mode (Favorites and volume only)
+ 	bool home_no_scan_number;
+ 	uint8_t home_text_color;
+ 	uint8_t gps_status;	// UI_GPS_*
+@@ -224,6 +226,9 @@ extern ui_colors_t ui_col;
  enum { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT, UI_THEME_BLACK_ORANGE, UI_THEME_COUNT };
  void ui_theme_set(uint8_t theme);
  uint8_t ui_theme_get(void);
 +// The Visual style in use: the saved one, or Auto Night Style's between sunset and sunrise (ui_app.c)
 +uint8_t ui_style_effective(void);
 +// Capsule big clock (ui_app.c): Home shows the clock now
-+bool ui_big_clock(void);
  #if CONFIG_UI_KAWAII
  bool ui_style_available(void);
  void ui_visual_style_set(uint8_t style);
+@@ -245,6 +250,7 @@ extern uint32_t ui_strip_draws;
+ extern uint32_t ui_hint_draws;
+ int ui_draw_top(const radio_view_t *v, const ui_state_t *s, const char *prefix, const char *name);
+ void ui_draw_title(const font_t *f, int x, int y, int max_w, const char *prefix, const char *name, color_t c);
++void ui_draw_pin4(const char *title, const char *prompt, int typed, const char *status, const char *foot);
+ void ui_draw_hint(const char *text, bool toast);
+ #if CONFIG_UI_KAWAII
+ void ui_custom_cells(bool on);	// Custom styles: the stock-layout pages draw in the style's font
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 5cb4d6b..1726259 100644
+index 5cb4d6b..b0c905a 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
-@@ -513,11 +513,18 @@ typedef enum {
+@@ -513,11 +513,19 @@ typedef enum {
  	UI_SET_DIGITAL_BASS, UI_SET_DIGITAL_TREBLE,
  	UI_SET_DSTAR_TX_EQ,
  	UI_SET_POS_YSF_CALLS,
 +	UI_SET_NIGHT_STYLE,	// Capsule Auto Night Style: 0 off, n: UI_STYLE_* n - 1 from sunset to sunrise (CONFIG_UI_KAWAII)
 +	UI_SET_SIGNAL_REPORT,	// Capsule: 1 (the default) the received signal's strength shown after each call heard
 +	UI_SET_ZONE_STYLE,	// Capsule: the zone in use's own Visual style, 0 none (the saved one), n: UI_STYLE_* n - 1
-+	UI_SET_BIG_CLOCK,	// Capsule: Home's big clock after a minute untouched, 0 off (the default), 1 12-hour, 2 24-hour
-+	UI_SET_CLOCK_OFFSET,	// Capsule: the big clock's hours from UTC, -12..14
-+	UI_SET_CLOCK_OFF,	// Capsule: minutes the big clock shows (dimmed) before the screen goes off, 0 never
++	UI_SET_TX_RING,		// Capsule: 1 the transmit timer ring around the TX bubble (0 off, the default)
++	UI_SET_RESTRICTED,	// Capsule Restricted Mode: 1 on (read only: ui_svc_restricted_on / _off set it, with the PIN)
  	UI_SET_COUNT
  } ui_setting_t;
  
  // UI_SET_CLASSIC_STYLE values. Keep the stored values for Pink and RadioFoundry.
  enum { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY, UI_STYLE_CUSTOM, UI_STYLE_CUSTOM_TAN, UI_STYLE_CUSTOM_OLIVE, UI_STYLE_CUSTOM_NAVY, UI_STYLE_CUSTOM_DARK, UI_STYLE_CUSTOM_PURPLE, UI_STYLE_CUSTOM_BLUE, UI_STYLE_CUSTOM_GRAY, UI_STYLE_CUSTOM_GREEN, UI_STYLE_CUSTOM_SKY, UI_STYLE_CUSTOM_RWB, UI_STYLE_CUSTOM_OU, UI_STYLE_CUSTOM_MATRIX, UI_STYLE_CUSTOM_REDLINE,
 +	UI_STYLE_CUSTOM_MONO,	// Capsule: black with white outlines and text; the selection is white with black text
++	UI_STYLE_CUSTOM_DRIVE_DARK,	// Capsule Drive Dark: in-car dashboard colours, dark gray on black, blue selection
++	UI_STYLE_CUSTOM_DRIVE_LIGHT,	// Capsule Drive Light: the same on a light screen, white bubbles
  	UI_STYLE_COUNT };
  
  // UI_SET_ACCENT values: the theme's own highlight (blue), or one of seven. Color displays only
-@@ -610,5 +617,14 @@ void ui_svc_keys_poll(void);
+@@ -610,5 +618,37 @@ void ui_svc_keys_poll(void);
  uint8_t ui_svc_home_key(uint8_t action, uint8_t gesture, bool home);
  // Settings > Keys: value may go in the setting id's slot (a home key's role can't hold Monitor or Tone burst)
  bool ui_svc_key_offered(uint8_t id, int32_t value);
@@ -1722,14 +2230,45 @@ index 5cb4d6b..1726259 100644
 +const char *ui_zone_style_zone(void);
 +uint8_t ui_zone_style_now(void);
 +// Every zone back to the Visual style: all zone styles removed (written by the storage job)
-+bool ui_svc_zone_styles_clear(void);	// the zone in use's style as the UI last read or set it
++bool ui_svc_zone_styles_clear(void);
++// Capsule Restricted Mode (Settings > General): on with a four-digit PIN, only Favorites and the volume; the same PIN
++// turns it off. A computer that opens a codeplug session on the cable turns it off too (the forgotten-PIN way out)
++bool ui_svc_restricted_on(const char *pin);
++bool ui_svc_restricted_check(const char *pin);
++bool ui_svc_restricted_off(void);
++void ui_svc_restricted_cps(void);	// hostlink: a codeplug session opened (any task); the UI turns the mode off
++bool ui_svc_restricted_cps_take(void);	// UI: whether one opened since it last asked
++
++// Capsule Buddies (codeplug records CODEPLUG_KEY_BUDDY ..): stations whose key-up chimes and shows a banner. A DMR
++// station by its ID, an FM one by its MDC-1200 unit ID, the rest by the callsign or ID they send
++#define UI_BUDDY_MAX	16
++enum { UI_BUDDY_DMR = 1, UI_BUDDY_MDC, UI_BUDDY_CALL };
++typedef struct {
++	uint16_t key;			// its codeplug record
++	uint8_t kind;			// UI_BUDDY_*
++	uint32_t id;			// DMR ID or MDC unit ID (UI_BUDDY_CALL: 0)
++	char label[17];			// as shown (UI_BUDDY_CALL: also what is matched, case ignored)
++} ui_buddy_t;
++uint8_t ui_svc_buddy_count(void);
++const ui_buddy_t *ui_svc_buddy(uint8_t i);
++int ui_svc_buddy_find(uint8_t kind, uint32_t id, const char *label);	// its index, -1 not a buddy
++bool ui_svc_buddy_add(uint8_t kind, uint32_t id, const char *label);
++bool ui_svc_buddy_remove(uint8_t i);
  
  #endif
 diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
-index 2db1d81..31732ed 100644
+index 2db1d81..05d6244 100644
 --- a/core/ui/ui_svc_storage.c
 +++ b/core/ui/ui_svc_storage.c
-@@ -324,7 +324,24 @@ int32_t ui_svc_setting_get(uint8_t id)
+@@ -24,6 +24,7 @@
+ #include "storage/storage.h"
+ #include "codeplug/codeplug.h"
+ #include "codeplug/codeplug_kv.h"
++#include "fmt.h"
+ #if CONFIG_MONITOR_SCAN
+ #include "radio/auto_channels.h"
+ #endif
+@@ -324,7 +325,21 @@ int32_t ui_svc_setting_get(uint8_t id)
  	case UI_SET_HOME_NAME_FIRST:
  		settings_read(&st);
  		return st.home_name_first == 1;
@@ -1742,19 +2281,16 @@ index 2db1d81..31732ed 100644
 +		return !(st.capsule_flags & SETTINGS_CAPSULE_NO_SIGNAL_REPORT);
 +	case UI_SET_ZONE_STYLE:
 +		return ui_zone_style_now();	// the UI's copy: no codeplug read from any task that asks
-+	case UI_SET_BIG_CLOCK:
++	case UI_SET_TX_RING:
 +		settings_read(&st);
-+		return (st.capsule_flags & SETTINGS_CAPSULE_CLOCK_MASK) >> SETTINGS_CAPSULE_CLOCK_SHIFT;
-+	case UI_SET_CLOCK_OFF:
++		return (st.capsule_flags & SETTINGS_CAPSULE_TX_RING) != 0;
++	case UI_SET_RESTRICTED:
 +		settings_read(&st);
-+		{ static const uint8_t mins[] = { 10, 5, 20, 30, 0 }; return st.clock_off < 5u ? mins[st.clock_off] : 10; }
-+	case UI_SET_CLOCK_OFFSET:
-+		settings_read(&st);
-+		return st.clock_utc_offset >= -12 && st.clock_utc_offset <= 14 ? st.clock_utc_offset : 0;
++		return (st.capsule_flags & SETTINGS_CAPSULE_RESTRICTED) != 0;
  	case UI_SET_HOME_ZONE:
  	case UI_SET_HOME_COMPACT_DUAL:
  		settings_read(&st);
-@@ -594,6 +611,11 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+@@ -594,6 +609,11 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
  		st->home_name_first = value != 0;
  		settings_end(hal_millis());
  		return true;
@@ -1766,24 +2302,14 @@ index 2db1d81..31732ed 100644
  #endif
  	case UI_SET_HOME_ZONE:
  	case UI_SET_HOME_COMPACT_DUAL: {
-@@ -604,6 +626,31 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+@@ -604,6 +624,21 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
  		settings_end(hal_millis());
  		return true;
  	}
-+	case UI_SET_BIG_CLOCK:
++	case UI_SET_TX_RING:
 +		st = settings_begin();
-+		st->capsule_flags = (uint8_t)((st->capsule_flags & ~SETTINGS_CAPSULE_CLOCK_MASK) |
-+					      ((uint8_t)(value >= 0 && value <= 2 ? value : 0) << SETTINGS_CAPSULE_CLOCK_SHIFT));
-+		settings_end(hal_millis());
-+		return true;
-+	case UI_SET_CLOCK_OFF:
-+		st = settings_begin();
-+		st->clock_off = (uint8_t)(value == 5 ? 1 : value == 20 ? 2 : value == 30 ? 3 : value == 0 ? 4 : 0);
-+		settings_end(hal_millis());
-+		return true;
-+	case UI_SET_CLOCK_OFFSET:
-+		st = settings_begin();
-+		st->clock_utc_offset = (int8_t)(value < -12 ? -12 : value > 14 ? 14 : value);
++		st->capsule_flags = (uint8_t)(value != 0 ? st->capsule_flags | SETTINGS_CAPSULE_TX_RING :
++					      st->capsule_flags & ~SETTINGS_CAPSULE_TX_RING);
 +		settings_end(hal_millis());
 +		return true;
 +	case UI_SET_ZONE_STYLE:
@@ -1798,7 +2324,7 @@ index 2db1d81..31732ed 100644
  	case UI_SET_SCAN_CHANNEL_NUMBER:
  		st = settings_begin();
  		st->home_flags = (uint8_t)(value != 0 ? st->home_flags & ~SETTINGS_HOME_NO_SCAN_NUMBER :
-@@ -2138,3 +2185,103 @@ static bool key_set(uint8_t id, int32_t value)
+@@ -2138,3 +2173,288 @@ static bool key_set(uint8_t id, int32_t value)
  	return true;
  }
  #endif
@@ -1902,6 +2428,191 @@ index 2db1d81..31732ed 100644
 +{
 +	return !job_busy() && storage_job_post(zone_styles_clear_job, NULL);
 +}
++
++// ======================= Capsule Restricted Mode =======================
++// On: SETTINGS_CAPSULE_RESTRICTED and the PIN in restricted_pin (BCD). The flag is new in this build, so the two bytes
++// an older save left there (the retired big clock's) never count as a PIN
++
++static bool pin_bcd(const char *pin, uint8_t out[2])
++{
++	for (int i = 0; i < 4; i++)
++		if (pin[i] < '0' || pin[i] > '9')
++			return false;
++	if (pin[4] != '\0')
++		return false;
++	out[0] = (uint8_t)(((pin[0] - '0') << 4) | (pin[1] - '0'));
++	out[1] = (uint8_t)(((pin[2] - '0') << 4) | (pin[3] - '0'));
++	return true;
++}
++
++bool ui_svc_restricted_on(const char *pin)
++{
++	uint8_t bcd[2];
++	if (pin == NULL || !pin_bcd(pin, bcd))
++		return false;
++	settings_t *st = settings_begin();
++	st->restricted_pin[0] = bcd[0];
++	st->restricted_pin[1] = bcd[1];
++	st->capsule_flags |= SETTINGS_CAPSULE_RESTRICTED;
++	settings_end(hal_millis());
++	return true;
++}
++
++bool ui_svc_restricted_check(const char *pin)
++{
++	static settings_t st;
++	uint8_t bcd[2];
++	settings_read(&st);
++	return pin != NULL && pin_bcd(pin, bcd) && (st.capsule_flags & SETTINGS_CAPSULE_RESTRICTED) &&
++	       st.restricted_pin[0] == bcd[0] && st.restricted_pin[1] == bcd[1];
++}
++
++bool ui_svc_restricted_off(void)
++{
++	settings_t *st = settings_begin();
++	st->capsule_flags &= (uint8_t)~SETTINGS_CAPSULE_RESTRICTED;
++	st->restricted_pin[0] = st->restricted_pin[1] = 0;
++	settings_end(hal_millis());
++	return true;
++}
++
++static volatile bool restricted_cps;
++
++void ui_svc_restricted_cps(void) { restricted_cps = true; }
++
++bool ui_svc_restricted_cps_take(void)
++{
++	bool was = restricted_cps;
++	restricted_cps = false;
++	return was;
++}
++
++// ======================= Capsule Buddies =======================
++// A record per buddy (CODEPLUG_KEY_BUDDY ..+ UI_BUDDY_MAX - 1): kind, the ID little-endian, then the label. The UI
++// reads a copy the storage task fills (buddies_load) at the first ask and after every change
++#define BD_LO	CODEPLUG_KEY_BUDDY
++#define BD_HI	(CODEPLUG_KEY_BUDDY + UI_BUDDY_MAX - 1u)
++static ui_buddy_t bd[UI_BUDDY_MAX], bd_new;
++static volatile uint8_t bd_n;
++static volatile bool bd_loaded, bd_loading;
++static uint16_t bd_remove_key;
++
++static void buddies_load(void)
++{
++	static codeplug_kv_cursor_t c;
++	static uint8_t rec[5 + 16];
++	uint16_t key;
++	int len;
++	uint8_t n = 0;
++	codeplug_kv_begin(&c, BD_LO, BD_HI);
++	while (n < UI_BUDDY_MAX && (len = codeplug_kv_next(&c, &key, rec, sizeof rec)) >= 0) {
++		if (len < 5 || rec[0] < UI_BUDDY_DMR || rec[0] > UI_BUDDY_CALL)
++			continue;
++		ui_buddy_t *b = &bd[n++];
++		b->key = key;
++		b->kind = rec[0];
++		b->id = (uint32_t)rec[1] | ((uint32_t)rec[2] << 8) | ((uint32_t)rec[3] << 16) | ((uint32_t)rec[4] << 24);
++		size_t l = (size_t)len - 5u;
++		if (l > sizeof b->label - 1u)
++			l = sizeof b->label - 1u;
++		memcpy(b->label, rec + 5, l);
++		b->label[l] = '\0';
++	}
++	bd_n = n;
++	bd_loaded = true;
++	bd_loading = false;
++}
++
++static void buddy_load_job(void *ctx)
++{
++	(void)ctx;
++	buddies_load();
++}
++
++static void buddy_job(void *ctx)
++{
++	(void)ctx;
++	static uint8_t rec[5 + 16];
++	bool ok = true;
++	if (bd_remove_key != 0) {
++		ok = codeplug_kv_remove(bd_remove_key);
++		bd_remove_key = 0;
++	} else {
++		// the first key no buddy has
++		uint16_t key = BD_LO;
++		for (bool clash = true; clash && key <= BD_HI;) {
++			clash = false;
++			for (uint8_t i = 0; i < bd_n; i++)
++				if (bd[i].key == key) {
++					clash = true;
++					key++;
++					break;
++				}
++		}
++		size_t l = strlen(bd_new.label);
++		rec[0] = bd_new.kind;
++		rec[1] = (uint8_t)bd_new.id;
++		rec[2] = (uint8_t)(bd_new.id >> 8);
++		rec[3] = (uint8_t)(bd_new.id >> 16);
++		rec[4] = (uint8_t)(bd_new.id >> 24);
++		memcpy(rec + 5, bd_new.label, l);
++		ok = key <= BD_HI && codeplug_kv_set(key, rec, (uint16_t)(5u + l));
++	}
++	if (!ok)
++		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
++	buddies_load();
++}
++
++uint8_t ui_svc_buddy_count(void)
++{
++	if (!bd_loaded && !bd_loading && !job_busy() && storage_job_post(buddy_load_job, NULL))
++		bd_loading = true;
++	return bd_n;
++}
++
++const ui_buddy_t *ui_svc_buddy(uint8_t i) { return i < bd_n ? &bd[i] : NULL; }
++
++static bool same_text(const char *a, const char *b)
++{
++	for (;; a++, b++) {
++		char x = *a >= 'a' && *a <= 'z' ? (char)(*a - 32) : *a, y = *b >= 'a' && *b <= 'z' ? (char)(*b - 32) : *b;
++		if (x != y)
++			return false;
++		if (x == '\0')
++			return true;
++	}
++}
++
++int ui_svc_buddy_find(uint8_t kind, uint32_t id, const char *label)
++{
++	for (uint8_t i = 0; i < ui_svc_buddy_count(); i++) {
++		const ui_buddy_t *b = &bd[i];
++		if (b->kind != kind)
++			continue;
++		if (kind == UI_BUDDY_CALL ? label != NULL && same_text(b->label, label) : b->id == id)
++			return i;
++	}
++	return -1;
++}
++
++bool ui_svc_buddy_add(uint8_t kind, uint32_t id, const char *label)
++{
++	if (!bd_loaded || bd_n >= UI_BUDDY_MAX || job_busy() || label == NULL)
++		return false;
++	bd_new.kind = kind;
++	bd_new.id = id;
++	str_copy(bd_new.label, sizeof bd_new.label, label);
++	bd_remove_key = 0;
++	return storage_job_post(buddy_job, NULL);
++}
++
++bool ui_svc_buddy_remove(uint8_t i)
++{
++	if (i >= bd_n || job_busy())
++		return false;
++	bd_remove_key = bd[i].key;
++	return storage_job_post(buddy_job, NULL);
++}
 diff --git a/docs/spec/settings-store.md b/docs/spec/settings-store.md
 index 9d1e7b8..e1fee60 100644
 --- a/docs/spec/settings-store.md
@@ -1916,10 +2627,10 @@ index 9d1e7b8..e1fee60 100644
  
  | Rule | Why |
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 53c1053..9df84ef 100644
+index 53c1053..8cee4b1 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
-@@ -773,8 +773,45 @@ bool radio_req_dmr_replay(radio_dmr_replay_cmd_t cmd)
+@@ -773,8 +773,112 @@ bool radio_req_dmr_replay(radio_dmr_replay_cmd_t cmd)
  }
  #endif
  
@@ -1958,14 +2669,81 @@ index 53c1053..9df84ef 100644
 +	return true;
 +}
 +
++// Capsule Restricted Mode and Buddies, in RAM
++static char sim_rpin[5];
++static bool sim_restricted, sim_restricted_cps;
++bool ui_svc_restricted_on(const char *pin)
++{
++	snprintf(sim_rpin, sizeof sim_rpin, "%s", pin);
++	sim_restricted = true;
++	return true;
++}
++bool ui_svc_restricted_check(const char *pin) { return sim_restricted && strcmp(pin, sim_rpin) == 0; }
++bool ui_svc_restricted_off(void)
++{
++	sim_restricted = false;
++	return true;
++}
++void ui_svc_restricted_cps(void) { sim_restricted_cps = true; }
++bool ui_svc_restricted_cps_take(void)
++{
++	bool was = sim_restricted_cps;
++	sim_restricted_cps = false;
++	return was;
++}
++
++static ui_buddy_t sim_bd[UI_BUDDY_MAX];
++static uint8_t sim_bd_n;
++uint8_t ui_svc_buddy_count(void) { return sim_bd_n; }
++const ui_buddy_t *ui_svc_buddy(uint8_t i) { return i < sim_bd_n ? &sim_bd[i] : NULL; }
++int ui_svc_buddy_find(uint8_t kind, uint32_t id, const char *label)
++{
++	for (uint8_t i = 0; i < sim_bd_n; i++) {
++		if (sim_bd[i].kind != kind)
++			continue;
++		if (kind == UI_BUDDY_CALL ? label != NULL && strcasecmp(label, sim_bd[i].label) == 0 : sim_bd[i].id == id)
++			return i;
++	}
++	return -1;
++}
++bool ui_svc_buddy_add(uint8_t kind, uint32_t id, const char *label)
++{
++	if (sim_bd_n >= UI_BUDDY_MAX)
++		return false;
++	uint16_t key = 0x7D00u;
++	for (bool used = true; used; key++) {
++		used = false;
++		for (uint8_t i = 0; i < sim_bd_n; i++)
++			used |= sim_bd[i].key == key;
++		if (!used)
++			break;
++	}
++	ui_buddy_t *b = &sim_bd[sim_bd_n++];
++	b->key = key;
++	b->kind = kind;
++	b->id = id;
++	snprintf(b->label, sizeof b->label, "%s", label);
++	return true;
++}
++bool ui_svc_buddy_remove(uint8_t i)
++{
++	if (i >= sim_bd_n)
++		return false;
++	memmove(&sim_bd[i], &sim_bd[i + 1], (size_t)(sim_bd_n - i - 1u) * sizeof sim_bd[0]);
++	sim_bd_n--;
++	return true;
++}
++
  int32_t ui_svc_setting_get(uint8_t id)
  {
++	if (id == UI_SET_RESTRICTED)
++		return sim_restricted;
 +	if (id == UI_SET_ZONE_STYLE)
 +		return ui_zone_style_zone() != NULL ? ui_svc_zone_style(ui_zone_style_zone()) : 0;
  #if CONFIG_DMR_REPLAY
  	if (id == UI_SET_DMR_REPLAY)
  		return view.dmr.replay_enabled;
-@@ -784,6 +821,8 @@ int32_t ui_svc_setting_get(uint8_t id)
+@@ -784,6 +888,8 @@ int32_t ui_svc_setting_get(uint8_t id)
  
  bool ui_svc_setting_set(uint8_t id, int32_t value)
  {
@@ -1974,7 +2752,7 @@ index 53c1053..9df84ef 100644
  #if CONFIG_DMR_REPLAY
  	if (id == UI_SET_DMR_REPLAY)
  		return radio_req_dmr_replay(value ? RADIO_DMR_REPLAY_ON : RADIO_DMR_REPLAY_OFF);
-@@ -2871,6 +2910,9 @@ static const ui_gps_sat_t sim_sats[] = {
+@@ -2871,6 +2977,9 @@ static const ui_gps_sat_t sim_sats[] = {
  };
  #define SIM_SATS	(sizeof(sim_sats) / sizeof(sim_sats[0]))
  
@@ -1984,7 +2762,7 @@ index 53c1053..9df84ef 100644
  bool ui_svc_position(ui_position_t *out)
  {
  	memset(out, 0, sizeof(*out));
-@@ -2885,7 +2927,7 @@ bool ui_svc_position(ui_position_t *out)
+@@ -2885,7 +2994,7 @@ bool ui_svc_position(ui_position_t *out)
  	out->hdop10 = 9;
  	out->speed_kmh = 4;
  	out->course = 45;
@@ -1993,18 +2771,33 @@ index 53c1053..9df84ef 100644
  	out->utc_date = 231126;
  	return true;
  }
-@@ -3045,6 +3087,10 @@ static void advance(uint32_t ms)
+@@ -3045,6 +3154,11 @@ static void advance(uint32_t ms)
  
  void sim_reset(const sim_geom_t *g, sim_map_t map)
  {
 +	sim_utc_hms = 123519;
 +	memset(sim_zone_styles, 0, sizeof sim_zone_styles);
++	sim_restricted = sim_restricted_cps = false;
++	sim_bd_n = 0;
 +	sim_late[UI_SET_SIGNAL_REPORT - UI_SET_RAM_COUNT] = 1;
-+	sim_late[UI_SET_CLOCK_OFF - UI_SET_RAM_COUNT] = 10;	// the firmware's default: 10 minutes	// the firmware's default: on
  	emergency_on = false;
  	sim_foreign = sim_held = false;
  	disp.width = g->w;
-@@ -4289,12 +4335,15 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -3830,6 +3944,13 @@ static bool run_token(char *t, char *err, size_t len)
+ 		advance(200);
+ 		return true;
+ 	}
++	if (strcmp(t, "txring") == 0) {	// Capsule: the transmit timer ring on, with a time-out (s, default 180)
++		ui_svc_setting_set(UI_SET_TX_RING, 1);
++		ui_apply_setting(UI_SET_TX_RING, 1);
++		view.tot_s = (uint16_t)(arg != NULL ? atoi(arg) : 180);
++		changed();
++		return true;
++	}
+ 	if (strcmp(t, "wait") == 0) {
+ 		advance(arg != NULL ? (uint32_t)atoi(arg) : 1000u);
+ 		return true;
+@@ -4289,12 +4410,15 @@ static bool run_token(char *t, char *err, size_t len)
  	}
  	if (strcmp(t, "splash") == 0) {		// the boot screen (last in a script: nothing redraws over it)
  		if (arg != NULL && strcmp(arg, "loader") == 0) {	// the stub entry's (stub_entry.c show_banner)
@@ -2022,7 +2815,7 @@ index 53c1053..9df84ef 100644
  		return true;
  	}
  	if (strcmp(t, "offfailed") == 0) {	// the housekeeping task couldn't switch off (the knob holds the supply)
-@@ -4366,6 +4415,15 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4366,6 +4490,15 @@ static bool run_token(char *t, char *err, size_t len)
  		advance(200);
  		return true;
  	}

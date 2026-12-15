@@ -688,6 +688,11 @@ msgid "Call back: DMR only"
 msgstr "Rappel : DMR seul"
 
 #: core/ui/ui_app.c
+msgctxt "RESTRICTED_TOAST_KEY"
+msgid "Hold OK to unlock"
+msgstr ""
+
+#: core/ui/ui_app.c
 msgctxt "LOCK_TOAST_PTT_OFF_HOLD_STAR"
 msgid "PTT is off while locked: hold * to unlock"
 msgstr "Verrou : tenir *"
@@ -750,6 +755,11 @@ msgstr "% : recharger vite"
 #: core/ui/ui_app.c
 msgctxt "SIGNAL_REPORT_PREFIX"
 msgid "Signal "
+msgstr ""
+
+#: core/ui/ui_app.c
+msgctxt "RESTRICTED_TOAST_CPS"
+msgid "Restricted Mode off: computer connected"
 msgstr ""
 
 #: core/ui/ui_app.c
@@ -1878,8 +1888,133 @@ msgid "PTT talk  # more  Back"
 msgstr "PTT parl. #+  Ret"
 
 #: core/ui/ui_menus.c
+msgctxt "TITLE_BUDDIES"
+msgid "Buddies"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "BUSY_TITLE"
 msgid "Busiest talkgroups"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_KIND_CALL"
+msgid "Call"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_ROW_HOW"
+msgid "Add: # while they talk"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_TOAST_HOW"
+msgid "Press # while a station talks, then OK"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_TOAST_HOLD"
+msgid "Hold OK to remove"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_TOAST_REMOVED"
+msgid "Removed from Buddies"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_BUSY"
+msgid "Saving, try again"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_HINT"
+msgid "{hold OK remove  Back|hold OK remove}"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_ROW_REMOVE"
+msgid "Remove from Buddies"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_ROW_ADD"
+msgid "Add to Buddies"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_ROW_ACTIONS"
+msgid "Caller actions"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_TOAST_FULL"
+msgid "Buddies full: remove one first"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_TOAST_ADDED"
+msgid "Added to Buddies"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "HINT_OK_BACK"
+msgid "OK  Back"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PIN_RETRY_LATER"
+msgid "Wait before retrying"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PIN_FOUR_HINT"
+msgid "4 digits then OK"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "TITLE_RESTRICTED"
+msgid "Restricted Mode"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "RPIN_UNLOCK"
+msgid "PIN to unlock"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PIN_ENTER_AGAIN"
+msgid "Repeat new PIN"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "RPIN_NEW"
+msgid "Choose a 4-digit PIN"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "RPIN_FORGOT"
+msgid "Forgot? Use web flasher"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PIN_WRONG"
+msgid "Incorrect PIN"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "RESTRICTED_TOAST_OFF"
+msgid "Restricted Mode off"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PIN_MISMATCH"
+msgid "PINs do not match"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "RESTRICTED_TOAST_ON"
+msgid "Restricted Mode on"
 msgstr ""
 
 #: core/ui/ui_menus.c
@@ -2303,11 +2438,6 @@ msgid "Not on a channel"
 msgstr ""
 
 #: core/ui/ui_menus.c
-msgctxt "FAV_TOAST_BUSY"
-msgid "Saving, try again"
-msgstr ""
-
-#: core/ui/ui_menus.c
 msgctxt "FAV_TOAST_ALREADY"
 msgid "Already a favorite"
 msgstr ""
@@ -2320,6 +2450,11 @@ msgstr ""
 #: core/ui/ui_menus.c
 msgctxt "FAV_TOAST_ADDED"
 msgid "Added to Favorites"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "RESTRICTED_TOAST_FAV"
+msgid "Restricted Mode: OK picks a channel"
 msgstr ""
 
 #: core/ui/ui_menus.c
@@ -3962,21 +4097,6 @@ msgctxt "SIG_VALUE_SPEAKER_AIR"
 msgid "Speaker + air"
 msgstr "HP + émission"
 
-#: core/ui/ui_menus.c
-msgctxt "SET_VALUE_CLOCK_12H"
-msgid "12-hour"
-msgstr ""
-
-#: core/ui/ui_menus.c
-msgctxt "SET_VALUE_CLOCK_24H"
-msgid "24-hour"
-msgstr ""
-
-#: core/ui/ui_menus.c
-msgctxt "VALUE_20_MIN"
-msgid "20 min"
-msgstr ""
-
 #: core/ui/ui_menus.c core/ui/ui_screens.c
 msgctxt "TITLE_VOLUME"
 msgid "Volume"
@@ -4153,18 +4273,8 @@ msgid "Signal report"
 msgstr ""
 
 #: core/ui/ui_menus.c
-msgctxt "SET_LABEL_BIG_CLOCK"
-msgid "Big clock"
-msgstr ""
-
-#: core/ui/ui_menus.c
-msgctxt "SET_LABEL_CLOCK_OFFSET"
-msgid "Clock offset"
-msgstr ""
-
-#: core/ui/ui_menus.c
-msgctxt "SET_LABEL_CLOCK_OFF"
-msgid "Clock screen off"
+msgctxt "SET_LABEL_TX_RING"
+msgid "Transmit timer ring"
 msgstr ""
 
 #: core/ui/ui_menus.c
@@ -5643,6 +5753,11 @@ msgid "OK tune  Back delete"
 msgstr "OK accord Ret efface"
 
 #: core/ui/ui_screens.c
+msgctxt "RESTRICTED_HINT"
+msgid "{Restricted: OK Favorites|Restricted}"
+msgstr ""
+
+#: core/ui/ui_screens.c
 msgctxt "HOME_HINT_SCANNING"
 msgid "# skip  Back stop scan"
 msgstr "# ignorer Ret stop"
@@ -5735,6 +5850,11 @@ msgstr ""
 #: core/ui/ui_screens.c
 msgctxt "DUAL_HINT_OPTIONS_AB"
 msgid "# options  Back A/B"
+msgstr ""
+
+#: core/ui/ui_screens.c
+msgctxt "BUDDY_CARD_HEAD"
+msgid "BUDDY ON THE AIR"
 msgstr ""
 
 #: core/ui/ui_screens.c
