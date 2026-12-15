@@ -145,3 +145,4 @@ SCOPE_WAIT_HOTSPOT	Apaga primero el hotspot
 SCOPE_WAIT_TX	Esperando a que termine la transmisión
 SCOPE_WAIT_CALL	Esperando a que termine la llamada
 SCOPE_WAIT_SCAN	Deteniendo el escaneo
+SCOPE_HINT_BACK	{Atrás: volver al analizador|Atrás: analizador}
