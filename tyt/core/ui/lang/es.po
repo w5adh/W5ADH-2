@@ -1818,14 +1818,29 @@ msgid "New APRS message"
 msgstr "Nuevo mensaje APRS"
 
 #: core/ui/ui_menus.c
+msgctxt "MSG_TO_TG"
+msgid "To talkgroup"
+msgstr "Para grupo"
+
+#: core/ui/ui_menus.c
 msgctxt "MSG_TO_ID"
 msgid "To DMR ID"
 msgstr "Para ID DMR"
 
 #: core/ui/ui_menus.c
+msgctxt "MSG_TO_HOW_TG"
+msgid "# for a person's ID"
+msgstr "# para el ID de una persona"
+
+#: core/ui/ui_menus.c
 msgctxt "MSG_TO_HOW"
-msgid "Type the ID, then OK"
+msgid "# for a talkgroup"
 msgstr "Escribe el ID y pulsa OK"
+
+#: core/ui/ui_menus.c
+msgctxt "MSG_TO_BAD_TG"
+msgid "Enter a talkgroup up to 16776415"
+msgstr "Escribe un grupo hasta 16776415"
 
 #: core/ui/ui_menus.c
 msgctxt "MSG_TO_BAD"
@@ -1834,7 +1849,7 @@ msgstr "Escribe un ID DMR hasta 16776415"
 
 #: core/ui/ui_menus.c
 msgctxt "MSG_TO_HINT"
-msgid "0-9 ID  OK write  Back"
+msgid "0-9 ID  # talkgroup  OK write"
 msgstr "0-9 ID  OK escribir  Atrás"
 
 #: core/ui/ui_menus.c

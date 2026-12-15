@@ -1587,7 +1587,7 @@ index 7c74eec..e7cb110 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index d057f4b..0987ab2 100644
+index d057f4b..b422360 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
 @@ -112,14 +112,16 @@ void item_num_set(ui_item_t *it, uint16_t n)
@@ -1702,14 +1702,19 @@ index d057f4b..0987ab2 100644
  	bool aprs;
  	uint16_t index;
  	if (!msg_row(i, &aprs, &index))
-@@ -907,6 +932,79 @@ static void msgs_context(uint16_t i)
+@@ -907,6 +932,90 @@ static void msgs_context(uint16_t i)
  	ui_open_actions(&t);
  }
  
 +// New DMR message: the DMR ID typed on the keypad (a saved contact's name shows under it), OK writes the message
 +static char msg_to[9];
++static bool msg_to_group;	// # switches between a person's DMR ID and a talkgroup (everyone listening on it)
 +
-+static void msg_to_enter(void) { msg_to[0] = 0; }
++static void msg_to_enter(void)
++{
++	msg_to[0] = 0;
++	msg_to_group = false;
++}
 +
 +static uint32_t msg_to_id(void)
 +{
@@ -1724,7 +1729,7 @@ index d057f4b..0987ab2 100644
 +static void msg_to_item(uint16_t i, ui_item_t *it)
 +{
 +	if (i == 0) {
-+		str_copy(it->label, sizeof it->label, TR(MSG_TO_ID, "To DMR ID"));
++		str_copy(it->label, sizeof it->label, msg_to_group ? TR(MSG_TO_TG, "To talkgroup") : TR(MSG_TO_ID, "To DMR ID"));
 +		sbuf_t b;
 +		sb_init(&b, it->value, sizeof it->value);
 +		sb_str(&b, msg_to);
@@ -1733,10 +1738,11 @@ index d057f4b..0987ab2 100644
 +	}
 +	uint32_t id = msg_to_id();
 +	char name[CODEPLUG_NAME_LEN + 1];
-+	if (id != 0 && ui_contact_name(id, false, name))
++	if (id != 0 && ui_contact_name(id, msg_to_group, name))
 +		str_copy(it->label, sizeof it->label, name);
 +	else
-+		str_copy(it->label, sizeof it->label, TR(MSG_TO_HOW, "Type the ID, then OK"));
++		str_copy(it->label, sizeof it->label, msg_to_group ? TR(MSG_TO_HOW_TG, "# for a person's ID") :
++			TR(MSG_TO_HOW, "# for a talkgroup"));
 +	it->flags |= UI_ITEM_DIM;
 +}
 +
@@ -1756,16 +1762,21 @@ index d057f4b..0987ab2 100644
 +		msg_to[len - 1] = 0;
 +		return true;
 +	}
++	if (ev->action == ACT_CONTEXT) {
++		msg_to_group = !msg_to_group;
++		return true;
++	}
 +	if (ev->action == ACT_SELECT) {
 +		uint32_t id = msg_to_id();
 +		if (id == 0 || id > 16776415u) {
-+			ui_toast(TR(MSG_TO_BAD, "Enter a DMR ID up to 16776415"));
++			ui_toast(msg_to_group ? TR(MSG_TO_BAD_TG, "Enter a talkgroup up to 16776415") :
++				TR(MSG_TO_BAD, "Enter a DMR ID up to 16776415"));
 +			return true;
 +		}
 +		memset(&ui_target, 0, sizeof ui_target);
 +		ui_target.id = id;
-+		ui_target.group = false;
-+		ui_target.saved = ui_contact_name(id, false, ui_target.name);
++		ui_target.group = msg_to_group;
++		ui_target.saved = ui_contact_name(id, msg_to_group, ui_target.name);
 +		ui_pop();
 +		ui_push(SCR_COMPOSE, 0);
 +		return true;
@@ -1775,14 +1786,14 @@ index d057f4b..0987ab2 100644
 +
 +static const ui_scr_def_t msg_to_screen = {
 +	.name = "message-to", .flags = SF_LIST | SF_FIELD, .prefix = TRN(MSG_ROW_NEW_DMR, "New DMR message"),
-+	.hint = TRN(MSG_TO_HINT, "0-9 ID  OK write  Back"),
++	.hint = TRN(MSG_TO_HINT, "0-9 ID  # talkgroup  OK write"),
 +	.count = msg_to_count, .item = msg_to_item, .key = msg_to_key, .enter = msg_to_enter,
 +};
 +
  static const ui_scr_def_t messages_screen = {
  	.name = "messages", .flags = SF_LIST | SF_FIELD, .prefix = TRN(TITLE_MESSAGES, "Messages"),
  	.hint = TRN(MSG_HINT_LIST, "OK open  # reply  Back"),
-@@ -1259,6 +1357,470 @@ static const ui_scr_def_t recent_screen = {
+@@ -1259,6 +1368,470 @@ static const ui_scr_def_t recent_screen = {
  	.target = recent_target,
  };
  
@@ -2253,7 +2264,7 @@ index d057f4b..0987ab2 100644
  // ======================= Channels: VFO, the zones; a zone's channels =======================
  
  #define CH_VFO	((CONFIG_VFO_FM || CONFIG_VFO_DMR) ? 1u : 0u)	// raw row 0 is the VFO when it is built
-@@ -2978,6 +3540,145 @@ static const ui_scr_def_t chlist_screen = {
+@@ -2978,6 +3551,145 @@ static const ui_scr_def_t chlist_screen = {
  		.raw_each = chlist_raw_each, .raw_used = chlist_raw_used },
  };
  
@@ -2399,7 +2410,7 @@ index d057f4b..0987ab2 100644
  // ======================= One channel's settings, edited in place (ui.md 2.1) =======================
  // Without CONFIG_CHANNEL_EDIT the rows are read only and OK goes to the channel
  
-@@ -7915,7 +8616,7 @@ static bool mixed_rx_start(void)
+@@ -7915,7 +8627,7 @@ static bool mixed_rx_start(void)
  // Internal tool IDs stay independent of the shortcuts assigned to visible rows.
  enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_BATTERY, T_ZONE_OFFER,
         T_ZONE_SCAN, T_RX_EXT, T_VFO_SCAN_LOW, T_VFO_SCAN_HIGH, T_TONE_SCAN, T_RSSI_GRAPH, T_MONITOR_SCAN, T_CW,
@@ -2408,7 +2419,7 @@ index d057f4b..0987ab2 100644
  
  // Defined with the generic settings groups below; appended to Tools so every existing tool keeps its number
  #if CONFIG_SCAN && CONFIG_UI_SETTINGS
-@@ -7935,6 +8636,8 @@ static bool tool_shown(uint16_t i)
+@@ -7935,6 +8647,8 @@ static bool tool_shown(uint16_t i)
  	}
  	if (i == T_SATELLITE)
  		return CONFIG_SATELLITE_TLE;
@@ -2417,7 +2428,7 @@ index d057f4b..0987ab2 100644
  	if (i == T_HOTSPOT || i == T_USB_NET || i == T_SFR)
  		return false;
  	if (i == T_RSSI_GRAPH)
-@@ -8023,6 +8726,9 @@ static void tools_item(uint16_t row, ui_item_t *it)
+@@ -8023,6 +8737,9 @@ static void tools_item(uint16_t row, ui_item_t *it)
  #endif
  #if UI_CHMAP
  		[T_NXDN_CHMAP] = TRN(CHMAP_TITLE, "Trunk table"),
@@ -2427,7 +2438,7 @@ index d057f4b..0987ab2 100644
  #endif
  	};
  	uint16_t i = tools_row(row);
-@@ -8181,11 +8887,142 @@ static void tools_select(uint16_t row, bool hold)
+@@ -8181,11 +8898,142 @@ static void tools_select(uint16_t row, bool hold)
  	case T_ZONE_OFFER: ui_push(SCR_OFFER, 0); break;
  #if CONFIG_SATELLITE_TLE
  	case T_SATELLITE: ui_push(SCR_SATELLITE_PASSES, 0); break;
@@ -2570,7 +2581,7 @@ index d057f4b..0987ab2 100644
  static const ui_scr_def_t tools_screen = {
  	.name = "tools", .flags = SF_LIST | SF_NUMBERED | SF_FIELD | SF_HINT_FN, .prefix = TRN(TITLE_TOOLS, "Tools"),
  	.hint_fn = tools_hint,
-@@ -9019,7 +9856,7 @@ static const ui_scr_def_t tone_scan_screen = {
+@@ -9019,7 +9867,7 @@ static const ui_scr_def_t tone_scan_screen = {
  typedef enum { ST_TOGGLE, ST_LIST, ST_NUMBER, ST_ACTION } set_type_t;
  enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_CRASH, SA_LANGUAGE, SA_HARDWARE, SA_FIXED_POS, SA_DATA_SERVICES,
         SA_BL_TEST, SA_PIN_CHANGE, SA_PIN_REMOVE, SA_PIN_CPS_SETUP, SA_PIN_CPS_ACCESS, SA_READ_PIN_SET, SA_READ_PIN_REMOVE, SA_SAVE_GPS_POS, SA_DSTAR_MESSAGE,
@@ -2579,7 +2590,7 @@ index d057f4b..0987ab2 100644
  
  typedef struct {
  	tr_id_t name;			// TRN; TR_NONE for a key's row (set_name)
-@@ -9060,7 +9897,8 @@ static const tr_id_t n_backlight[] = { TRX(SET_VALUE_BACKLIGHT_5S_20S, "5s/20s")
+@@ -9060,7 +9908,8 @@ static const tr_id_t n_backlight[] = { TRX(SET_VALUE_BACKLIGHT_5S_20S, "5s/20s")
  #if CONFIG_UI_KAWAII
  static const int16_t v_style[] = { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY, UI_STYLE_CUSTOM, UI_STYLE_CUSTOM_TAN, UI_STYLE_CUSTOM_OLIVE, UI_STYLE_CUSTOM_NAVY, UI_STYLE_CUSTOM_DARK,
  	UI_STYLE_CUSTOM_PURPLE, UI_STYLE_CUSTOM_BLUE, UI_STYLE_CUSTOM_GRAY, UI_STYLE_CUSTOM_GREEN, UI_STYLE_CUSTOM_SKY, UI_STYLE_CUSTOM_RWB, UI_STYLE_CUSTOM_OU,
@@ -2589,7 +2600,7 @@ index d057f4b..0987ab2 100644
  static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_VALUE_STYLE_CLASSIC, "RadioFoundry"),
  	TRN(SET_VALUE_STYLE_CENTERED, "Centered Home"), TRX(SET_VALUE_STYLE_FACTORY, "Factory Classic"),
  	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
-@@ -9071,7 +9909,43 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
+@@ -9071,7 +9920,43 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
  	TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
@@ -2634,7 +2645,7 @@ index d057f4b..0987ab2 100644
  #endif
  static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
  	UI_THEME_BLACK_ORANGE };
-@@ -9392,6 +10266,14 @@ static const set_item_t s_display[] = {
+@@ -9392,6 +10277,14 @@ static const set_item_t s_display[] = {
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home estilo", UI_SET_CLASSIC_STYLE,
  		v_style, n_style),
@@ -2649,7 +2660,7 @@ index d057f4b..0987ab2 100644
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
  	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
-@@ -9592,6 +10474,7 @@ static const set_item_t s_keys[] = {
+@@ -9592,6 +10485,7 @@ static const set_item_t s_keys[] = {
  };
  static const set_item_t s_my_radio[] = {
  	ACTION(TRN(SET_ROW_DMR_ID_NAME_SPLASH, "DMR ID, name, splash"), "callsign boot inicio arranque", SA_MY_RADIO),
@@ -2657,7 +2668,7 @@ index d057f4b..0987ab2 100644
  #if CONFIG_STARTUP_PIN
  	ACTION(TRN(PIN_MENU_CHANGE, "Set or change startup PIN"), "password security", SA_PIN_CHANGE),
  	ACTION(TRN(PIN_MENU_REMOVE, "Remove startup PIN"), "password security", SA_PIN_REMOVE),
-@@ -10226,6 +11109,14 @@ static void group_select(uint16_t i, bool hold)
+@@ -10226,6 +11120,14 @@ static void group_select(uint16_t i, bool hold)
  		case SA_DIAG: ui_push(SCR_DIAG, 0); break;
  #endif
  		case SA_FIRMWARE: ui_push(SCR_ABOUT, 0); break;
@@ -2672,7 +2683,7 @@ index d057f4b..0987ab2 100644
  		case SA_CODEPLUG: ui_push(SCR_INFO, INFO_CODEPLUG); break;
  		case SA_MY_RADIO: ui_push(SCR_DMR_ID, 0); break;
  #if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
-@@ -10243,6 +11134,7 @@ static void group_select(uint16_t i, bool hold)
+@@ -10243,6 +11145,7 @@ static void group_select(uint16_t i, bool hold)
  		case SA_PIN_CPS_SETUP: ui_pin_menu(UI_PIN_PROGRAMMING_SETUP); break;
  		case SA_PIN_CPS_ACCESS: ui_pin_menu(UI_PIN_PROGRAMMING_ACCESS); break;
  #endif
@@ -2680,7 +2691,7 @@ index d057f4b..0987ab2 100644
  		case SA_RESET: ui_push(SCR_CONFIRM, 0); break;
  		case SA_LANGUAGE: ui_push(SCR_LANGUAGE, 0); break;
  #if CONFIG_DMR_PRIVACY && CONFIG_CHANNEL_EDIT
-@@ -11040,9 +11932,17 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+@@ -11040,9 +11943,17 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
  	[SCR_DMR_DIAL] = &ui_dmr_dial_screen,
  #endif
  	[SCR_ACTIONS] = &actions_screen, [SCR_CONTACTS] = &contacts_screen,
