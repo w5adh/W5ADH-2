@@ -70,7 +70,6 @@ void settings_defaults(settings_t *s)
 	s->vfo2_cc = 1;
 	s->vfo2_ts = 1;
 	s->satellite_index = SETTINGS_UNSET8;
-	s->night_style = 254;		// Capsule: Auto Night Style "Drive Day/Night" (UI_NIGHT_DRIVE)
 	s->power_levels = board.power_count;
 }
 

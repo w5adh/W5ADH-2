@@ -7270,7 +7270,7 @@ static const int16_t v_night[] = { 0, UI_STYLE_CUSTOM + 1, UI_STYLE_BUBBLE + 1, 
 	UI_STYLE_DARK + 1, UI_STYLE_PURPLE + 1, UI_STYLE_BLUE + 1, UI_STYLE_GRAY + 1, UI_STYLE_GREEN + 1,
 	UI_STYLE_LIGHT_BLUE + 1, UI_STYLE_RWB + 1, UI_STYLE_OKLAHOMA + 1, UI_STYLE_MATRIX + 1, UI_STYLE_REDLINE + 1,
 	UI_STYLE_MONO + 1, UI_STYLE_DRIVE_DARK + 1, UI_STYLE_DRIVE_LIGHT + 1 };
-// Auto Night Style: Off, Drive Day/Night (the default: both Drive styles, by the sun), or a style for the night
+// Auto Night Style: Off (the default), Drive Day/Night (both Drive styles, by the sun), or a style for the night
 static const int16_t v_auto[] = { 0, UI_NIGHT_DRIVE, UI_STYLE_CUSTOM + 1, UI_STYLE_BUBBLE + 1, UI_STYLE_OLIVE + 1, UI_STYLE_NAVY + 1,
 	UI_STYLE_DARK + 1, UI_STYLE_PURPLE + 1, UI_STYLE_BLUE + 1, UI_STYLE_GRAY + 1, UI_STYLE_GREEN + 1,
 	UI_STYLE_LIGHT_BLUE + 1, UI_STYLE_RWB + 1, UI_STYLE_OKLAHOMA + 1, UI_STYLE_MATRIX + 1, UI_STYLE_REDLINE + 1,

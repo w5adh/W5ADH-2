@@ -362,7 +362,7 @@ index b256f6e..de04197 100644
  void radio_req_monitor_held_up(void) { post(RREQ_MONITOR, 2, pdMS_TO_TICKS(50)); }
  void radio_req_power(int8_t dir) { post(RREQ_POWER, dir, 0); }
 diff --git a/core/settings/settings.c b/core/settings/settings.c
-index fd7ba7f..4946429 100644
+index fd7ba7f..1dde9d3 100644
 --- a/core/settings/settings.c
 +++ b/core/settings/settings.c
 @@ -29,7 +29,7 @@ _Static_assert(SETTINGS_PAGES <= SETTINGS_PAGES_MAX, "settings_t outgrew its pag
@@ -374,14 +374,6 @@ index fd7ba7f..4946429 100644
  
  static settings_t live;			// under the quick lock
  static settings_t saved;		// what the newest record holds (or the defaults)
-@@ -68,6 +68,7 @@ void settings_defaults(settings_t *s)
- 	s->vfo2_cc = 1;
- 	s->vfo2_ts = 1;
- 	s->satellite_index = SETTINGS_UNSET8;
-+	s->night_style = 254;		// Capsule: Auto Night Style "Drive Day/Night" (UI_NIGHT_DRIVE)
- 	s->power_levels = board.power_count;
- }
- 
 diff --git a/core/settings/settings.h b/core/settings/settings.h
 index 8075d25..9796c27 100644
 --- a/core/settings/settings.h
@@ -1595,7 +1587,7 @@ index 7c74eec..e7cb110 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index d057f4b..d866627 100644
+index d057f4b..f99b85c 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
 @@ -112,14 +112,16 @@ void item_num_set(ui_item_t *it, uint16_t n)
@@ -2483,7 +2475,7 @@ index d057f4b..d866627 100644
 +	UI_STYLE_CUSTOM_GRAY + 1, UI_STYLE_CUSTOM_GREEN + 1, UI_STYLE_CUSTOM_SKY + 1, UI_STYLE_CUSTOM_RWB + 1,
 +	UI_STYLE_CUSTOM_OU + 1, UI_STYLE_CUSTOM_MATRIX + 1, UI_STYLE_CUSTOM_REDLINE + 1,
 +	UI_STYLE_CUSTOM_MONO + 1, UI_STYLE_CUSTOM_DRIVE_DARK + 1, UI_STYLE_CUSTOM_DRIVE_LIGHT + 1 };
-+// Auto Night Style: Off, Drive Day/Night (the default: both Drive styles, by the sun), or a style for the night
++// Auto Night Style: Off (the default), Drive Day/Night (both Drive styles, by the sun), or a style for the night
 +static const int16_t v_auto[] = { 0, UI_NIGHT_DRIVE, UI_STYLE_CUSTOM + 1, UI_STYLE_CUSTOM_TAN + 1, UI_STYLE_CUSTOM_OLIVE + 1,
 +	UI_STYLE_CUSTOM_NAVY + 1, UI_STYLE_CUSTOM_DARK + 1, UI_STYLE_CUSTOM_PURPLE + 1, UI_STYLE_CUSTOM_BLUE + 1,
 +	UI_STYLE_CUSTOM_GRAY + 1, UI_STYLE_CUSTOM_GREEN + 1, UI_STYLE_CUSTOM_SKY + 1, UI_STYLE_CUSTOM_RWB + 1,
@@ -2969,7 +2961,7 @@ index 38086d4..33a8509 100644
  #if CONFIG_UI_KAWAII
  void ui_custom_cells(bool on);	// Custom styles: the stock-layout pages draw in the style's font
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 5cb4d6b..e6db5e5 100644
+index 5cb4d6b..8d04fcb 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
 @@ -513,12 +513,23 @@ typedef enum {
@@ -2990,7 +2982,7 @@ index 5cb4d6b..e6db5e5 100644
 +	UI_STYLE_CUSTOM_DRIVE_DARK,	// Capsule Drive Night: in-car dashboard colours on black (shown as "Drive Night")
 +	UI_STYLE_CUSTOM_DRIVE_LIGHT,	// Capsule Drive Day: the same on a pale screen, white bubbles (shown as "Drive Day")
  	UI_STYLE_COUNT };
-+// Capsule Auto Night Style's "Drive Day/Night": Drive Day from sunrise, Drive Night from sunset (the default; stored as is)
++// Capsule Auto Night Style's "Drive Day/Night": Drive Day from sunrise, Drive Night from sunset (its first choice; stored as is)
 +#define UI_NIGHT_DRIVE	254
 +
  

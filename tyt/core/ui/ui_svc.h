@@ -494,7 +494,7 @@ enum {
 	UI_STYLE_DRIVE_LIGHT,	// Capsule Drive Day: the same on a pale screen, white bubbles (shown as "Drive Day")
 	UI_STYLE_COUNT
 };
-// Capsule Auto Night Style's "Drive Day/Night": Drive Day from sunrise, Drive Night from sunset (the default; stored as is)
+// Capsule Auto Night Style's "Drive Day/Night": Drive Day from sunrise, Drive Night from sunset (its first choice; stored as is)
 #define UI_NIGHT_DRIVE	254
 
 
