@@ -522,8 +522,7 @@ def main():
 	disabled = set(args.without)
 	if not args.dstar or args.variant != 'full' or 'p25' in disabled:
 		disabled.add('dstar')
-	if 'satellite' in args.with_modules:
-		disabled.update(('dstar', 'm17'))
+	# test only: satellite with D-STAR and M17 kept
 	if args.no_m17 or args.variant != 'full' or {'p25', 'nxdn', 'ysf'} <= disabled:
 		disabled.add('m17')
 	if args.no_mdc1200 or 'aprs' in disabled:

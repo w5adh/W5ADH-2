@@ -105,7 +105,7 @@ jobs:
           sh tools/bootstrap_newlib.sh
 
       - name: Build firmware
-        run: python3 tools/build_current.py --jobs 4
+        run: python3 tools/build_current.py --jobs 4 --with satellite
 
       - name: Package the image
         run: |
@@ -123,7 +123,7 @@ jobs:
       # Capsule in Spanish: the same features with Spanish in place of English (rfoundry-dm32-es-<version>, the
       # flasher's Español preset), from a tree of its own
       - name: Build firmware (Español)
-        run: python3 tools/build_current.py --jobs 4 --language es --tree build/es
+        run: python3 tools/build_current.py --jobs 4 --language es --tree build/es --with satellite
 
       - name: Package the image (Español)
         run: |
@@ -170,6 +170,7 @@ jobs:
           # Capsule leaves the Spanish menus out to make room for its own features. The DM-1701 image is a test build,
           # never published (below)
           for b in md380 mduv380 dm1701; do make BOARD=$b -j4; done
+          make BOARD=mduv380 CONFIG_SATELLITE_TLE=y BUILD=build/t-sat -j4 2>&1 | grep -iE 'overflow|region|FLASH|RAM' || true
 
       - name: Package
         working-directory: tyt
