@@ -90,9 +90,18 @@ index fd7ba7f..1dde9d3 100644
  static settings_t live;			// under the quick lock
  static settings_t saved;		// what the newest record holds (or the defaults)
 diff --git a/core/settings/settings.h b/core/settings/settings.h
-index 8075d25..7ab7cd8 100644
+index 8075d25..c51c4db 100644
 --- a/core/settings/settings.h
 +++ b/core/settings/settings.h
+@@ -251,7 +251,7 @@ typedef struct {
+ 	uint8_t vfo_digital[2];
+ 	uint8_t vfo_nxdn_key[2];
+ 	uint8_t vfo_dmr_kid[2];
+-	uint8_t classic_style;	// 0: Pink, 1: RadioFoundry, 2: Centered Home, 3: Factory Classic, 4: Custom, 5: Custom Tan, 6: Custom Olive, 7: Custom Navy, 8: Custom Dark, 9-11: Purple, Blue, Gray, 12: Green, 13: Light Blue, 14: Red White Blue, 15: Oklahoma, 16: Matrix, 17: Redline
++	uint8_t classic_style;	// 0: Pink, 1: RadioFoundry, 2: Centered Home, 3: Factory Classic, 4: Custom, 5: Custom Tan, 6: Custom Olive, 7: Custom Navy, 8: Custom Dark, 9-11: Purple, Blue, Gray, 12: Green, 13: Light Blue, 14: Red White Blue, 15: Oklahoma, 16: Matrix, 17: Redline, 18: Mono
+ 	// 0: default; 1..20: legacy 25 ms units. The adaptive setting has its own stored value.
+ 	uint8_t zone_scan_dwell_25ms;	// was reserved_vfo
+ 	uint8_t home_name_first;	// 1: emphasize the memory channel name in Pink Home
 @@ -277,8 +277,19 @@ typedef struct {
  	uint8_t dstar_tx_eq;	// DSTAR_TX_EQ_*; was zero-filled reserved_fm_mdc (Normal)
  	uint8_t vfo_dmr_type[2];	// VFO_DMR_TYPE_*; older saves default to the legacy key type
@@ -114,10 +123,35 @@ index 8075d25..7ab7cd8 100644
  // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field
  // allows 16 pages (3776 bytes)
 diff --git a/core/ui/custom_ui.inc b/core/ui/custom_ui.inc
-index edd7495..51e3809 100644
+index edd7495..ff22448 100644
 --- a/core/ui/custom_ui.inc
 +++ b/core/ui/custom_ui.inc
-@@ -241,11 +241,21 @@ static void cu_bubble_sel(int x, int y, int w, int h, int r, color_t bg)
+@@ -148,6 +148,15 @@ static void cu_pal(void)
+ 		cu_p.line = RGB565(100, 20, 16);
+ 		cu_p.tx = CU_WHITE;
+ 		break;
++	case UI_STYLE_CUSTOM_MONO:	// black with white outlines and text; the selection is white with black text and outline
++		cu_p.box = RGB565(0, 0, 8);
++		cu_p.tan = cu_p.sel = cu_p.box_line = cu_p.heard = cu_p.tag_line = cu_p.tag_ink = CU_WHITE;
++		cu_p.ink = cu_p.rxink = RGB565(8, 8, 10);
++		cu_p.sel_line = RGB565(8, 8, 10);	// black: the white bubble's edge against its white neighbours' outlines
++		cu_p.dim = RGB565(150, 150, 150);
++		cu_p.line = RGB565(90, 90, 90);
++		cu_p.rx = cu_p.tx = CU_WHITE;
++		break;
+ 	case UI_STYLE_CUSTOM_GREEN:	// green bubbles, white text and selection; a call turns black, a transmission white
+ 		cu_p.box = CU_GREEN;
+ 		cu_p.tan = CU_WHITE;
+@@ -223,7 +232,7 @@ static void cu_bubble_outline(int x, int y, int w, int h, int r, int t, color_t
+ 	cu_bubble_fill(x + t, y + t, w - 2 * t, h - 2 * t, r > t ? r - t : 1, inner);
+ }
+ 
+-// A bubble; in the outlined styles (Matrix, Redline) the plain bubble colour is drawn as an outline
++// A bubble; in the outlined styles (Matrix, Redline, Mono) the plain bubble colour is drawn as an outline
+ static void cu_bubble(int x, int y, int w, int h, int r, color_t c)
+ {
+ 	if (c == cu_p.box && cu_p.box_line != 0)
+@@ -241,11 +250,21 @@ static void cu_bubble_sel(int x, int y, int w, int h, int r, color_t bg)
  		cu_bubble(x, y, w, h, r, bg);
  }
  
@@ -141,7 +175,7 @@ index edd7495..51e3809 100644
  	out[i] = 0;
  }
  
-@@ -574,7 +584,7 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
+@@ -574,7 +593,7 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
  	char tag[8];
  	sbuf_t tb;
  	if (s->locked) {
@@ -150,7 +184,7 @@ index edd7495..51e3809 100644
  		if (x + cu_tw(tn, t) <= room_end)
  			x += cu_text(tn, x, cy, t, CU_AMBER, CU_LEFT, 999) + 6;
  	}
-@@ -613,7 +623,7 @@ static void cu_bar(const ui_state_t *s, const char *left, const char *mid, const
+@@ -613,7 +632,7 @@ static void cu_bar(const ui_state_t *s, const char *left, const char *mid, const
  	int lw = cu_text(big, 14, cy, left, CU_TAN, CU_LEFT, w / 3);
  	int rw = cu_text(big, w - 14, cy, right, CU_TAN, CU_RIGHT, w / 3);
  	if (mid != NULL && mid[0])
@@ -159,7 +193,7 @@ index edd7495..51e3809 100644
  }
  
  // ---- Home -----------------------------------------------------------------------------------------------------
-@@ -623,15 +633,15 @@ static const char *cu_tx_word(const radio_view_t *v)
+@@ -623,15 +642,15 @@ static const char *cu_tx_word(const radio_view_t *v)
  #if CONFIG_DMR
  	if (v->ch.mode == RADIO_MODE_DMR) {
  		switch (v->dmr.state) {
@@ -181,7 +215,7 @@ index edd7495..51e3809 100644
  }
  
  #if CONFIG_DUAL_WATCH
-@@ -712,7 +722,7 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
+@@ -712,7 +731,7 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
  	cu_strip(v, s, v->state, NULL);
  	cu_dual_pane(v, s, 0, top, ph);
  	cu_dual_pane(v, s, 1, top + ph + CU_GAP, ph);
@@ -190,7 +224,7 @@ index edd7495..51e3809 100644
  	ui_draw_banner(s);
  	return true;
  }
-@@ -764,10 +774,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
+@@ -764,10 +783,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
  	else if (sec >= 60u) { n = sec / 60u; unit = 'm'; }
  	sbuf_t b;
  	sb_init(&b, out, cap);
@@ -207,7 +241,7 @@ index edd7495..51e3809 100644
  }
  
  // The rows under the main bubble: the last calls heard, newest first. Where the radio keeps no list (an air mode) the
-@@ -813,6 +829,19 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
+@@ -813,6 +838,19 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
  		}
  		return;
  	}
@@ -227,7 +261,7 @@ index edd7495..51e3809 100644
  #if CONFIG_UI_KAWAII && (CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_M17 || CONFIG_DSTAR)
  	int idx = classic_air_index(v);
  	if (idx >= 0) {
-@@ -860,9 +889,164 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
+@@ -860,9 +898,164 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
  
  // The entry points are not inlined: merged into ui_draw_home, ui_draw_list and ui_draw_quick they grew those frames
  // and the UI task's stack check (tools/stack_check.py) came out 32 bytes over
@@ -392,7 +426,7 @@ index edd7495..51e3809 100644
  #if CONFIG_DUAL_WATCH
  	if (s->dual.on)
  		return false;	// the stock Home hands dual watch to ui_draw_home_dual, which this style also draws
-@@ -942,6 +1126,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -942,6 +1135,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  			}
  		}
  		rx = receiving;
@@ -407,7 +441,7 @@ index edd7495..51e3809 100644
  	}
  	(void)caller;
  
-@@ -1028,7 +1220,7 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -1028,7 +1229,7 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  			 receiving ? cu_rssi_segments(v->rssi_dbm, true) : 0, CU_RXC, CU_DIM);
  	}
  	cu_heard(v, s, heard_y, heard_rows);
@@ -416,7 +450,7 @@ index edd7495..51e3809 100644
  	ui_draw_banner(s);
  	return true;
  }
-@@ -1106,7 +1298,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+@@ -1106,7 +1307,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
  	tt[0] = 0;
  	if (title != NULL)
  		cu_upper(tt, sizeof tt, title);
@@ -425,7 +459,7 @@ index edd7495..51e3809 100644
  	int cy = h - CU_BAR_H - CU_STRIP_Y + CU_BAR_H / 2;
  	if (first > 0)
  		for (int k = 0; k < 7; k++)
-@@ -1160,7 +1352,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
+@@ -1160,7 +1361,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
  		cu_upper(vup, sizeof vup, shown);
  		cu_text_px(40, x + tw / 2, y + th - th * 2 / 5, vup, fg, CU_CENTER, tw - 2);
  	}
@@ -957,7 +991,7 @@ index 7c74eec..e7cb110 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index d057f4b..35dc563 100644
+index d057f4b..b65b6c4 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
 @@ -112,14 +112,16 @@ void item_num_set(ui_item_t *it, uint16_t n)
@@ -1438,15 +1472,28 @@ index d057f4b..35dc563 100644
  
  typedef struct {
  	tr_id_t name;			// TRN; TR_NONE for a key's row (set_name)
-@@ -9072,6 +9472,28 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
+@@ -9060,7 +9460,7 @@ static const tr_id_t n_backlight[] = { TRX(SET_VALUE_BACKLIGHT_5S_20S, "5s/20s")
+ #if CONFIG_UI_KAWAII
+ static const int16_t v_style[] = { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY, UI_STYLE_CUSTOM, UI_STYLE_CUSTOM_TAN, UI_STYLE_CUSTOM_OLIVE, UI_STYLE_CUSTOM_NAVY, UI_STYLE_CUSTOM_DARK,
+ 	UI_STYLE_CUSTOM_PURPLE, UI_STYLE_CUSTOM_BLUE, UI_STYLE_CUSTOM_GRAY, UI_STYLE_CUSTOM_GREEN, UI_STYLE_CUSTOM_SKY, UI_STYLE_CUSTOM_RWB, UI_STYLE_CUSTOM_OU,
+-	UI_STYLE_CUSTOM_MATRIX, UI_STYLE_CUSTOM_REDLINE };
++	UI_STYLE_CUSTOM_MATRIX, UI_STYLE_CUSTOM_REDLINE, UI_STYLE_CUSTOM_MONO };
+ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_VALUE_STYLE_CLASSIC, "RadioFoundry"),
+ 	TRN(SET_VALUE_STYLE_CENTERED, "Centered Home"), TRX(SET_VALUE_STYLE_FACTORY, "Factory Classic"),
+ 	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
+@@ -9071,7 +9471,33 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
+ 	TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
- 	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline") };
+-	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline") };
++	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline"),
++	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono") };
 +// Capsule Auto Night Style: Off, or the Bubble style to use from sunset to sunrise (UI_STYLE_* + 1)
 +static const int16_t v_night[] = { 0, UI_STYLE_CUSTOM + 1, UI_STYLE_CUSTOM_TAN + 1, UI_STYLE_CUSTOM_OLIVE + 1,
 +	UI_STYLE_CUSTOM_NAVY + 1, UI_STYLE_CUSTOM_DARK + 1, UI_STYLE_CUSTOM_PURPLE + 1, UI_STYLE_CUSTOM_BLUE + 1,
 +	UI_STYLE_CUSTOM_GRAY + 1, UI_STYLE_CUSTOM_GREEN + 1, UI_STYLE_CUSTOM_SKY + 1, UI_STYLE_CUSTOM_RWB + 1,
-+	UI_STYLE_CUSTOM_OU + 1, UI_STYLE_CUSTOM_MATRIX + 1, UI_STYLE_CUSTOM_REDLINE + 1 };
++	UI_STYLE_CUSTOM_OU + 1, UI_STYLE_CUSTOM_MATRIX + 1, UI_STYLE_CUSTOM_REDLINE + 1,
++	UI_STYLE_CUSTOM_MONO + 1 };
 +static const tr_id_t n_night[] = { TRN(VALUE_OFF, "Off"),
 +	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_OLIVE, "Olive"), TRX(SET_VALUE_STYLE_CUSTOM_NAVY, "Navy"),
@@ -1454,7 +1501,8 @@ index d057f4b..35dc563 100644
 +	TRX(SET_VALUE_STYLE_CUSTOM_BLUE, "Blue"), TRX(SET_VALUE_STYLE_CUSTOM_GRAY, "Gray"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_GREEN, "Green"), TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"), TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
-+	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline") };
++	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline"),
++	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono") };
 +// Capsule zone styles: Same (the Visual style), or this zone's own (UI_STYLE_* + 1, the values of v_night)
 +static const tr_id_t n_zone_style[] = { TRN(SET_VALUE_ZONE_STYLE_SAME, "Same"),
 +	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
@@ -1463,11 +1511,12 @@ index d057f4b..35dc563 100644
 +	TRX(SET_VALUE_STYLE_CUSTOM_BLUE, "Blue"), TRX(SET_VALUE_STYLE_CUSTOM_GRAY, "Gray"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_GREEN, "Green"), TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"), TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
-+	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline") };
++	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline"),
++	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono") };
  #endif
  static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
  	UI_THEME_BLACK_ORANGE };
-@@ -9288,6 +9710,14 @@ static const int16_t v_ptype[] = { 0, 1, 2 };	// dmrPrivacyType_t
+@@ -9288,6 +9714,14 @@ static const int16_t v_ptype[] = { 0, 1, 2 };	// dmrPrivacyType_t
  static const tr_id_t n_ptype[] = { TRN(VALUE_OFF, "Off"), TRX(VALUE_MOTOROLA, "Motorola"),
  	TRX(SET_VALUE_KEY_TYPE_ANYTONE, "Anytone") };
  
@@ -1482,7 +1531,7 @@ index d057f4b..35dc563 100644
  #define TOGGLE(nm, syn_, sid) { nm, syn_, ST_TOGGLE, sid, 0, { { 0, 1, 1, NULL } } }
  #define NUMBER(nm, syn_, sid, lo, hi, st, u) { nm, syn_, ST_NUMBER, sid, 0, { { lo, hi, st, u } } }
  #define LIST(nm, syn_, sid, v, nms) { nm, syn_, ST_LIST, sid, sizeof v / sizeof v[0], { .values = v, .names = nms } }
-@@ -9392,6 +9822,17 @@ static const set_item_t s_display[] = {
+@@ -9392,6 +9826,17 @@ static const set_item_t s_display[] = {
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home estilo", UI_SET_CLASSIC_STYLE,
  		v_style, n_style),
@@ -1500,7 +1549,7 @@ index d057f4b..35dc563 100644
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
  	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
-@@ -10226,6 +10667,14 @@ static void group_select(uint16_t i, bool hold)
+@@ -10226,6 +10671,14 @@ static void group_select(uint16_t i, bool hold)
  		case SA_DIAG: ui_push(SCR_DIAG, 0); break;
  #endif
  		case SA_FIRMWARE: ui_push(SCR_ABOUT, 0); break;
@@ -1515,7 +1564,7 @@ index d057f4b..35dc563 100644
  		case SA_CODEPLUG: ui_push(SCR_INFO, INFO_CODEPLUG); break;
  		case SA_MY_RADIO: ui_push(SCR_DMR_ID, 0); break;
  #if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
-@@ -11043,6 +11492,10 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+@@ -11043,6 +11496,10 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
  	[SCR_MESSAGES] = &messages_screen, [SCR_MESSAGE] = &message_screen, [SCR_COMPOSE] = &compose_screen,
  	[SCR_MESSAGE_READ] = &message_read_screen,
  	[SCR_RECENT] = &recent_screen, [SCR_ZONES] = &channels_screen, [SCR_ZONE] = &zone_screen,
@@ -1604,10 +1653,10 @@ index 38086d4..0b843b4 100644
  bool ui_style_available(void);
  void ui_visual_style_set(uint8_t style);
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 5cb4d6b..ce376d7 100644
+index 5cb4d6b..1726259 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
-@@ -513,6 +513,12 @@ typedef enum {
+@@ -513,11 +513,18 @@ typedef enum {
  	UI_SET_DIGITAL_BASS, UI_SET_DIGITAL_TREBLE,
  	UI_SET_DSTAR_TX_EQ,
  	UI_SET_POS_YSF_CALLS,
@@ -1620,7 +1669,13 @@ index 5cb4d6b..ce376d7 100644
  	UI_SET_COUNT
  } ui_setting_t;
  
-@@ -610,5 +616,14 @@ void ui_svc_keys_poll(void);
+ // UI_SET_CLASSIC_STYLE values. Keep the stored values for Pink and RadioFoundry.
+ enum { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY, UI_STYLE_CUSTOM, UI_STYLE_CUSTOM_TAN, UI_STYLE_CUSTOM_OLIVE, UI_STYLE_CUSTOM_NAVY, UI_STYLE_CUSTOM_DARK, UI_STYLE_CUSTOM_PURPLE, UI_STYLE_CUSTOM_BLUE, UI_STYLE_CUSTOM_GRAY, UI_STYLE_CUSTOM_GREEN, UI_STYLE_CUSTOM_SKY, UI_STYLE_CUSTOM_RWB, UI_STYLE_CUSTOM_OU, UI_STYLE_CUSTOM_MATRIX, UI_STYLE_CUSTOM_REDLINE,
++	UI_STYLE_CUSTOM_MONO,	// Capsule: black with white outlines and text; the selection is white with black text
+ 	UI_STYLE_COUNT };
+ 
+ // UI_SET_ACCENT values: the theme's own highlight (blue), or one of seven. Color displays only
+@@ -610,5 +617,14 @@ void ui_svc_keys_poll(void);
  uint8_t ui_svc_home_key(uint8_t action, uint8_t gesture, bool home);
  // Settings > Keys: value may go in the setting id's slot (a home key's role can't hold Monitor or Tone burst)
  bool ui_svc_key_offered(uint8_t id, int32_t value);
