@@ -55,6 +55,9 @@ typedef enum {
 #if CONFIG_ZONE_EDIT
 	SCR_FAVORITES,			// Capsule Favorites (hub 4): the channels of the zone named Favorites
 #endif
+	SCR_BUDDY_ADD,			// Capsule: # on Home with a caller heard: add or remove them as a buddy, or their actions
+	SCR_BUDDIES,			// Capsule Buddies (Logbook row 0): the list, hold OK removes
+	SCR_RESTRICT_PIN,		// Capsule Restricted Mode's PIN (arg 0: a new one, turning it on; 1: unlock)
 	SCR_COUNT
 } ui_scr_t;
 
@@ -175,6 +178,9 @@ void ui_split_key(void);	// a side key set to Talkaround/Rev: repeat, talkaround
 void ui_scan_skip(void);	// a side key set to Scan skip: skip the channel that stopped the scan
 // Actions for the last caller (CONTEXT on Home), or a toast when there is none
 void ui_open_caller_actions(void);
+// Capsule Buddy Alert: who # on Home would add (the station heard, or the last one in two minutes)
+bool ui_buddy_candidate(ui_buddy_t *c);
+void ui_restricted_unlock(void);	// Restricted Mode: Home's hold OK, the PIN to leave it
 // A list row's number key ('1'..'9', '0')
 void item_num_set(ui_item_t *it, uint16_t n);
 

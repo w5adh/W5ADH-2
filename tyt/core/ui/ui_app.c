@@ -19,6 +19,7 @@
 #include "ui_app.h"
 #include "ui_nav.h"
 #include "ui_svc.h"
+#include "codeplug/codeplug_kv.h"
 #include "ui_svc_aprs.h"
 #include "ui_screens.h"		// ui_layout_init: a line of Chinese needs a taller font
 #include "fmt.h"
@@ -61,8 +62,6 @@ static const radio_view_t *radio_view;	// the radio's view as the last tick had 
 static ui_frame_t stack[UI_STACK_MAX];
 static uint8_t sp;			// stack[sp] is on screen; stack[0] is Home
 static uint8_t zs_style;		// Capsule zone styles (below)
-static bool clock_on, clock_woke;	// Capsule big clock (below): on Home now; a key just put it away
-static uint32_t clock_woke_ms;
 static uint32_t toast_until, entry_last, last_refresh, now;
 #if CONFIG_VOLUME_BAR
 static uint32_t volbar_until;
@@ -1278,8 +1277,13 @@ bool ui_home_key(const input_event_t *ev)
 			entry_commit();		// # tunes the typed frequency, like OK
 		else if (ui_st.scanning)
 			ui_push(SCR_SCAN, 0);	// skip / stay / always skip (task-flows.md 11)
-		else
-			open_caller_actions();
+		else {
+			ui_buddy_t c;
+			if (ui_buddy_candidate(&c))
+				ui_push(SCR_BUDDY_ADD, 0);	// Capsule: # then OK adds the caller to Buddies
+			else
+				open_caller_actions();
+		}
 		return true;
 	case ACT_USER_1:
 	case ACT_USER_4:
@@ -2024,7 +2028,7 @@ void ui_app_init(void)
 					  UI_SET_ALIAS_SHOW, UI_SET_PTT_LOCKED, UI_SET_HEAR_ALL_DEFAULT, UI_SET_MESSAGE_TONE,
 					  UI_SET_UPDOWN_HOME, UI_SET_LABEL_FIRST, UI_SET_LOW_BATTERY, UI_SET_AUTO_OFF_MIN, UI_SET_THEME, UI_SET_ACCENT,
 					  UI_SET_STRIP, UI_SET_STYLE, UI_SET_NIGHT_STYLE, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
-					  UI_SET_KNOB_WHEN_LOCKED,
+					  UI_SET_KNOB_WHEN_LOCKED, UI_SET_TX_RING, UI_SET_RESTRICTED,
 #if CONFIG_DUAL_WATCH
 					  UI_SET_DUAL_TALK_BACK,
 #endif
@@ -2089,6 +2093,8 @@ void ui_apply_setting(uint8_t id, int32_t v)
 #endif
 	case UI_SET_BRIGHTNESS: ui_st.brightness = (uint8_t)(v >= 10 && v <= 100 ? v : 100); break;
 	case UI_SET_HINTS: ui_st.hints = v != 0; break;
+	case UI_SET_TX_RING: ui_st.tx_ring = v != 0; break;
+	case UI_SET_RESTRICTED: ui_st.restricted = v != 0; break;
 	case UI_SET_LARGE_TEXT: ui_st.large_text = v != 0; break;
 	case UI_SET_AUTO_LOCK_S: ui_st.auto_lock_s = clamp_u16(v); break;
 	case UI_SET_ALIAS_SHOW: ui_st.alias_show = v != 0; break;
@@ -2193,6 +2199,50 @@ static void call_back_key(void)
 	ui_toast(TR(EMPTY_NO_CALLS_HEARD, "No calls heard yet"));
 }
 
+// ---- Capsule Restricted Mode ----
+// Home's OK opens Favorites, up and down step through them while on that zone, the volume key works; hold OK asks
+// the PIN to leave. Every other key on Home, and every screen but Favorites, the volume and the PIN, is closed
+void ui_restricted_unlock(void)
+{
+	ui_push(SCR_RESTRICT_PIN, 1);
+}
+
+static bool restricted_key(const input_event_t *ev)
+{
+	uint8_t scr = stack[sp].scr;
+	if (ev->action == ACT_VOLUME)
+		return false;
+	if (scr == SCR_RESTRICT_PIN || scr == SCR_VOLUME
+#if CONFIG_ZONE_EDIT
+	    || scr == SCR_FAVORITES
+#endif
+	    )
+		return false;
+	if (sp != 0) {
+		ui_go_home();	// a screen something else opened
+		return true;
+	}
+	bool press = ev->gesture == GESTURE_PRESS;
+	if (ev->action == ACT_SELECT && ev->gesture == GESTURE_LONG) {
+		ui_restricted_unlock();
+		return true;
+	}
+	if (ev->action == ACT_SELECT && press) {
+#if CONFIG_ZONE_EDIT
+		ui_push(SCR_FAVORITES, 0);
+#endif
+		return true;
+	}
+	if (is_nav(ev) && !view->vfo && strcmp(view->zone_name, "Favorites") == 0) {
+		for (int i = steps(ev); i > 0; i--)
+			radio_req_channel_step(nav_dir(ev));
+		return true;
+	}
+	if (press || ev->gesture == GESTURE_LONG || ev->action == ACT_ENC_STEP)
+		ui_toast(TR(RESTRICTED_TOAST_KEY, "Hold OK to unlock"));
+	return true;
+}
+
 void ui_app_key(const input_event_t *ev)
 {
 #if CONFIG_DUAL_WATCH
@@ -2204,17 +2254,6 @@ void ui_app_key(const input_event_t *ev)
 #endif
 	// A programmed home key (P1, P2: board.home_keys): its function on Home, its arrow everywhere else. Home is the
 	// bottom of the stack, not while a frequency is typed there
-	// The big clock: a key brings Home back and does nothing else (its release too); PTT goes on to talk
-	if ((clock_on || (clock_woke && now - clock_woke_ms < 600u)) && ev->action != ACT_PTT) {
-		if (clock_on) {
-			clock_on = false;
-			clock_woke = true;
-			clock_woke_ms = now;
-			dirty = true;
-		}
-		last_key_ms = now;
-		return;
-	}
 	input_event_t home_ev;
 	if (ev->action >= ACT_HOME_KEY_1 && ev->action <= ACT_HOME_KEY_4) {
 		home_ev = *ev;
@@ -2321,6 +2360,8 @@ void ui_app_key(const input_event_t *ev)
 		return;
 	}
 #endif
+	if (ui_st.restricted && restricted_key(ev))
+		return;
 	// Long BACK = Home from anywhere; long CONTEXT = the talk target picker (P3; as the keycap and the AnyTone radios)
 	if (ev->action == ACT_BACK && ev->gesture == GESTURE_LONG) {
 		ui_go_home();
@@ -2431,7 +2472,8 @@ void ui_app_key(const input_event_t *ev)
 	// In text entry * and # are the typewriter's keys, not quick settings or a banner's
 	// A banner up: CONTEXT opens what it is about (not while a VFO frequency is typed: # tunes it, as OK)
 	if (!typing && !ui_st.entry && ui_st.banner.kind != UI_BANNER_NONE && ev->action == ACT_CONTEXT && ev->gesture == GESTURE_PRESS &&
-			ui_st.banner.kind != UI_BANNER_RESULT && ui_st.banner.kind != UI_BANNER_INFO) {
+			ui_st.banner.kind != UI_BANNER_RESULT && ui_st.banner.kind != UI_BANNER_INFO &&
+			ui_st.banner.kind != UI_BANNER_BUDDY) {
 		banner_open();
 		return;
 	}
@@ -2626,42 +2668,6 @@ void ui_app_set_view(const radio_view_t *v)
 
 // noinline: LTO inlines it into ui_task or not by how the build's partitions fall, and inlined, its frame (the
 // events' banner text and buffers) sits under every key path as well
-// ======================= Capsule: big clock =======================
-// With Settings > Display > Big clock on, Home a minute after the last key press (nothing heard or sent, no menu
-// open) turns into a large clock: the GPS time moved by Clock offset, the date, the last call in the Logbook. A key
-// press brings Home back and does nothing else; PTT, a call heard or a scan does too, and goes on as usual
-#define BIG_CLOCK_MS	60000u
-
-bool ui_big_clock(void) { return clock_on; }
-
-// The backlight while the clock shows (ui.c backlight_target takes the lower of this and its own): the lowest level,
-// and off once Clock screen off's minutes have gone by. 0xFF: no clock, no say
-static uint32_t clock_since_ms;
-
-uint8_t ui_app_clock_backlight(uint32_t t)
-{
-	if (!clock_on)
-		return 0xFFu;
-	int32_t mins = ui_svc_setting_get(UI_SET_CLOCK_OFF);
-	if (mins > 0 && t - clock_since_ms >= (uint32_t)mins * 60000u)
-		return 0;
-	return 10u;	// Brightness's lowest step
-}
-
-static void clock_tick(const radio_view_t *v)
-{
-	bool quiet = v->state == RS_IDLE && sp == 0 && !ui_st.scanning && !ui_st.entry && ui_st.toast == NULL &&
-		     ui_svc_setting_get(UI_SET_BIG_CLOCK) != 0;
-	if (clock_on && !quiet) {
-		clock_on = false;
-		dirty = true;
-	} else if (!clock_on && quiet && lock_armed && now - last_key_ms >= BIG_CLOCK_MS) {
-		clock_on = true;
-		clock_since_ms = now;
-		dirty = true;
-	}
-}
-
 // ======================= Capsule: signal report and Logbook =======================
 // After a call heard (squelch open at least 1.5 s), the hint row shows how strong it came in for a few seconds: the
 // S-unit and the average in dBm (Settings > Display > Signal report turns it off). A digital call with a caller goes
@@ -2758,6 +2764,87 @@ static void logbook_add(const radio_view_t *v, int32_t dbm)
 	logbook[0] = log_now;
 }
 
+// ---- Capsule Buddy Alert ----
+// A buddy's key-up chimes and shows the buddy card, once per buddy in BUDDY_QUIET_MS
+#define BUDDY_QUIET_MS	600000u
+#define BUDDY_RECENT_MS	120000u	// # offers to add the last caller this long after the call
+static uint32_t buddy_alerted[UI_BUDDY_MAX];	// by record (key - CODEPLUG_KEY_BUDDY): hal_millis() of its alert, 0 none
+static bool buddy_checked;	// this reception has been matched
+
+#if CONFIG_MDC1200
+static bool mdc_on(const radio_view_t *v)
+{
+	return v->ch.mode == RADIO_MODE_FM && v->ch.ani_type == CODEPLUG_ANI_MDC1200 &&
+	       (v->ch.ani_opts & CODEPLUG_ANI_DECODE) != 0;
+}
+
+static void mdc_label(char *out, size_t cap, uint16_t id)
+{
+	sbuf_t b;
+	sb_init(&b, out, cap);
+	sb_str(&b, "MDC ");
+	for (int sh = 12; sh >= 0; sh -= 4)
+		sb_chr(&b, "0123456789ABCDEF"[(id >> sh) & 0xFu]);
+}
+#endif
+
+// Who # on Home would add: the station being heard, else the last one heard in the last two minutes
+bool ui_buddy_candidate(ui_buddy_t *c)
+{
+	const radio_view_t *v = view;
+	memset(c, 0, sizeof *c);
+#if CONFIG_MDC1200
+	if (v != NULL && mdc_on(v) && v->mdc.last_ms != 0 && now - v->mdc.last_ms < BUDDY_RECENT_MS &&
+	    v->mdc.last_source != 0 && (v->state == RS_RX || logbook_n == 0 || v->mdc.last_ms >= logbook[0].ms)) {
+		c->kind = UI_BUDDY_MDC;
+		c->id = v->mdc.last_source;
+		mdc_label(c->label, sizeof c->label, (uint16_t)c->id);
+		return true;
+	}
+#endif
+	const ui_logbook_t *e = v != NULL && v->state == RS_RX && log_now.who[0] ? &log_now :
+				logbook_n != 0 && now - logbook[0].ms < BUDDY_RECENT_MS ? &logbook[0] : NULL;
+	if (e == NULL)
+		return false;
+	c->kind = e->src != 0 ? UI_BUDDY_DMR : UI_BUDDY_CALL;
+	c->id = e->src;
+	str_copy(c->label, sizeof c->label, e->who);
+	return true;
+}
+
+static void buddy_alert(const radio_view_t *v, int i)
+{
+	const ui_buddy_t *bd = ui_svc_buddy((uint8_t)i);
+	if (bd == NULL)
+		return;
+	uint8_t slot = (uint8_t)(bd->key - CODEPLUG_KEY_BUDDY);
+	if (slot >= UI_BUDDY_MAX || (buddy_alerted[slot] != 0 && now - buddy_alerted[slot] < BUDDY_QUIET_MS))
+		return;
+	buddy_alerted[slot] = now | 1u;
+	ui_svc_beep(UI_BEEP_CALL_ALERT);
+	vibrate(UI_VIBE_CALL);
+	banner(UI_BANNER_BUDDY, false, 0, bd->label, v->vfo ? "VFO" : v->ch.name);
+}
+
+static void buddy_match(const radio_view_t *v)
+{
+	if (buddy_checked || ui_svc_buddy_count() == 0)
+		return;
+	int i = -1;
+#if CONFIG_MDC1200
+	if (mdc_on(v) && v->mdc.source != 0 && v->mdc.last_ms >= signal_from)
+		i = ui_svc_buddy_find(UI_BUDDY_MDC, v->mdc.source, NULL);
+	else
+#endif
+	if (log_now.who[0] != '\0')
+		i = ui_svc_buddy_find(log_now.src != 0 ? UI_BUDDY_DMR : UI_BUDDY_CALL, log_now.src, log_now.who);
+	else
+		return;	// nobody decoded yet
+	buddy_checked = true;
+	if (i >= 0)
+		buddy_alert(v, i);
+}
+
 static void signal_tick(const radio_view_t *v)
 {
 	if (v->state == RS_RX) {
@@ -2767,6 +2854,7 @@ static void signal_tick(const radio_view_t *v)
 			signal_sum = 0;
 			signal_sum_n = 0;
 			memset(&log_now, 0, sizeof log_now);
+			buddy_checked = false;
 		}
 		if (v->rssi_dbm < 0 && signal_sum_n < 100000u) {
 			signal_sum += v->rssi_dbm;
@@ -2777,6 +2865,7 @@ static void signal_tick(const radio_view_t *v)
 			if (!log_caller(v))
 				log_now = keep;	// a caller once decoded stays for the call
 		}
+		buddy_match(v);
 		return;
 	}
 	if (!signal_rx)
@@ -2933,6 +3022,12 @@ __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_m
 	ui_svc_poll();
 	ui_svc_keys_poll();
 	signal_tick(v);
+	if (ui_svc_restricted_cps_take() && ui_st.restricted) {
+		// the forgotten-PIN way out: a computer opened a codeplug session (the web flasher, a CPS)
+		ui_svc_restricted_off();
+		ui_apply_setting(UI_SET_RESTRICTED, 0);
+		ui_toast(TR(RESTRICTED_TOAST_CPS, "Restricted Mode off: computer connected"));
+	}
 #if CONFIG_ZONE_EDIT
 	ui_svc_zone_poll();
 #endif
@@ -3102,7 +3197,6 @@ __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_m
 	night_tick(now);
 	zone_style_tick();
 #endif
-	clock_tick(v);
 	bool scanning = v->scan != 0 && v->scan != 3;	// 3: dual watch, which Home shows on its own (ui_dual.c)
 #if CONFIG_DUAL_WATCH
 	if (ui_dual_tick(v, now_ms))

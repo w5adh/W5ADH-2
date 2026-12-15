@@ -267,14 +267,16 @@ typedef struct {
 	// position (appended: an older record reads 0, off)
 	uint8_t night_style;
 	uint8_t capsule_flags;		// Capsule: SETTINGS_CAPSULE_* bits (appended: 0, the defaults)
-	int8_t clock_utc_offset;	// Capsule big clock: hours from UTC (Settings > Display > Clock offset)
-	uint8_t clock_off;		// Capsule big clock: screen off after it shows, 0 10 min, 1 5, 2 20, 3 30, 4 never
+	// Capsule Restricted Mode's PIN, four digits as BCD (high nibble first); read only with SETTINGS_CAPSULE_RESTRICTED
+	// (these two bytes were the retired big clock's offset and screen-off time)
+	uint8_t restricted_pin[2];
 } settings_t;
 
 // settings_t.capsule_flags
 #define SETTINGS_CAPSULE_NO_SIGNAL_REPORT	0x01u	// no signal report toast after a call heard
-#define SETTINGS_CAPSULE_CLOCK_SHIFT	1u	// bits 1-2: the big clock, 0 off, 1 12-hour, 2 24-hour
-#define SETTINGS_CAPSULE_CLOCK_MASK	0x06u
+#define SETTINGS_CAPSULE_RETIRED	0x06u	// bits 1-2: the retired big clock (an older save may hold them): unused
+#define SETTINGS_CAPSULE_TX_RING	0x08u	// the transmit timer ring
+#define SETTINGS_CAPSULE_RESTRICTED	0x10u	// Restricted Mode, with restricted_pin
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
 // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field

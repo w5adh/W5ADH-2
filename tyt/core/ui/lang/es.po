@@ -688,6 +688,11 @@ msgid "Call back: DMR only"
 msgstr "Rellamar: solo DMR"
 
 #: core/ui/ui_app.c
+msgctxt "RESTRICTED_TOAST_KEY"
+msgid "Hold OK to unlock"
+msgstr "Mantén OK para desbloquear"
+
+#: core/ui/ui_app.c
 msgctxt "LOCK_TOAST_PTT_OFF_HOLD_STAR"
 msgid "PTT is off while locked: hold * to unlock"
 msgstr "PTT inactivo bloqueado: mantener * para abrir"
@@ -750,7 +755,12 @@ msgstr "%: cargar pronto"
 #: core/ui/ui_app.c
 msgctxt "SIGNAL_REPORT_PREFIX"
 msgid "Signal "
-msgstr ""
+msgstr "Señal "
+
+#: core/ui/ui_app.c
+msgctxt "RESTRICTED_TOAST_CPS"
+msgid "Restricted Mode off: computer connected"
+msgstr "Modo restringido off: PC conectado"
 
 #: core/ui/ui_app.c
 msgctxt "TRUNK_TOAST_BACK_ON"
@@ -1560,12 +1570,12 @@ msgstr "Último en llamar"
 #: core/ui/ui_menus.c
 msgctxt "TITLE_LOGBOOK"
 msgid "Logbook"
-msgstr ""
+msgstr "Bitácora"
 
 #: core/ui/ui_menus.c
 msgctxt "TITLE_FAVORITES"
 msgid "Favorites"
-msgstr ""
+msgstr "Favoritos"
 
 #: core/ui/ui_menus.c
 msgctxt "TITLE_ZONES"
@@ -1590,7 +1600,7 @@ msgstr "Canales: no disponible"
 #: core/ui/ui_menus.c
 msgctxt "HINT_1_8_OPEN_BACK"
 msgid "1-8 open  Back"
-msgstr ""
+msgstr "1-8 abrir  Atrás"
 
 #: core/ui/ui_menus.c
 msgctxt "ACT_ROW_TALK_TO"
@@ -1878,69 +1888,194 @@ msgid "PTT talk  # more  Back"
 msgstr "PTT hablar  # más  Atrás"
 
 #: core/ui/ui_menus.c
+msgctxt "TITLE_BUDDIES"
+msgid "Buddies"
+msgstr "Amigos"
+
+#: core/ui/ui_menus.c
 msgctxt "BUSY_TITLE"
 msgid "Busiest talkgroups"
+msgstr "Grupos más activos"
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_KIND_CALL"
+msgid "Call"
+msgstr "Indicativo"
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_ROW_HOW"
+msgid "Add: # while they talk"
+msgstr "Añadir: # mientras habla"
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_TOAST_HOW"
+msgid "Press # while a station talks, then OK"
+msgstr "Pulsa # mientras habla, luego OK"
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_TOAST_HOLD"
+msgid "Hold OK to remove"
+msgstr "Mantén OK para quitar"
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_TOAST_REMOVED"
+msgid "Removed from Buddies"
+msgstr "Quitado de Amigos"
+
+#: core/ui/ui_menus.c
+msgctxt "FAV_TOAST_BUSY"
+msgid "Saving, try again"
+msgstr "Guardando, reinténtalo"
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_HINT"
+msgid "{hold OK remove  Back|hold OK remove}"
+msgstr "{mantener OK quitar  Atrás|mantener OK quitar}"
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_ROW_REMOVE"
+msgid "Remove from Buddies"
+msgstr "Quitar de Amigos"
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_ROW_ADD"
+msgid "Add to Buddies"
+msgstr "Añadir a Amigos"
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_ROW_ACTIONS"
+msgid "Caller actions"
+msgstr "Acciones del llamante"
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_TOAST_FULL"
+msgid "Buddies full: remove one first"
+msgstr "Amigos lleno: quita uno"
+
+#: core/ui/ui_menus.c
+msgctxt "BUDDY_TOAST_ADDED"
+msgid "Added to Buddies"
+msgstr "Añadido a Amigos"
+
+#: core/ui/ui_menus.c
+msgctxt "HINT_OK_BACK"
+msgid "OK  Back"
+msgstr "OK  Atrás"
+
+#: core/ui/ui_menus.c
+msgctxt "PIN_RETRY_LATER"
+msgid "Wait before retrying"
 msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "PIN_FOUR_HINT"
+msgid "4 digits then OK"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "TITLE_RESTRICTED"
+msgid "Restricted Mode"
+msgstr "Modo restringido"
+
+#: core/ui/ui_menus.c
+msgctxt "RPIN_UNLOCK"
+msgid "PIN to unlock"
+msgstr "PIN para desbloquear"
+
+#: core/ui/ui_menus.c
+msgctxt "PIN_ENTER_AGAIN"
+msgid "Repeat new PIN"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "RPIN_NEW"
+msgid "Choose a 4-digit PIN"
+msgstr "Elige un PIN de 4 dígitos"
+
+#: core/ui/ui_menus.c
+msgctxt "RPIN_FORGOT"
+msgid "Forgot? Use web flasher"
+msgstr "¿Olvidado? Flasher web"
+
+#: core/ui/ui_menus.c
+msgctxt "PIN_WRONG"
+msgid "Incorrect PIN"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "RESTRICTED_TOAST_OFF"
+msgid "Restricted Mode off"
+msgstr "Modo restringido desactivado"
+
+#: core/ui/ui_menus.c
+msgctxt "PIN_MISMATCH"
+msgid "PINs do not match"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "RESTRICTED_TOAST_ON"
+msgid "Restricted Mode on"
+msgstr "Modo restringido activado"
 
 #: core/ui/ui_menus.c
 msgctxt "LOG_HINT"
 msgid "{OK details  PTT talk  # more|OK details  Back}"
-msgstr ""
+msgstr "{OK detalles  PTT hablar  # más|OK detalles  Atrás}"
 
 #: core/ui/ui_menus.c
 msgctxt "LOG_ROW_WHO"
 msgid "Caller"
-msgstr ""
+msgstr "Llamante"
 
 #: core/ui/ui_menus.c
 msgctxt "LOG_ROW_MODE"
 msgid "Mode"
-msgstr ""
+msgstr "Modo"
 
 #: core/ui/ui_menus.c
 msgctxt "LOG_ROW_TO"
 msgid "To"
-msgstr ""
+msgstr "A"
 
 #: core/ui/ui_menus.c
 msgctxt "LOG_ROW_CHANNEL"
 msgid "Channel"
-msgstr ""
+msgstr "Canal"
 
 #: core/ui/ui_menus.c
 msgctxt "LOG_ROW_WHEN"
 msgid "Heard"
-msgstr ""
+msgstr "Oído"
 
 #: core/ui/ui_menus.c
 msgctxt "LOG_ROW_LENGTH"
 msgid "Length"
-msgstr ""
+msgstr "Duración"
 
 #: core/ui/ui_menus.c
 msgctxt "LOG_ROW_SIGNAL"
 msgid "Signal"
-msgstr ""
+msgstr "Señal"
 
 #: core/ui/ui_menus.c
 msgctxt "BUSY_VALUE_CALL"
 msgid " call "
-msgstr ""
+msgstr " llamada "
 
 #: core/ui/ui_menus.c
 msgctxt "BUSY_VALUE_CALLS"
 msgid " calls "
-msgstr ""
+msgstr " llamadas "
 
 #: core/ui/ui_menus.c
 msgctxt "BUSY_HINT"
 msgid "{Last hour  OK talk  Back|OK talk  Back}"
-msgstr ""
+msgstr "{Última hora  OK hablar  Atrás|OK hablar  Atrás}"
 
 #: core/ui/ui_menus.c
 msgctxt "BUSY_EMPTY"
 msgid "No talkgroup calls in the last hour"
-msgstr ""
+msgstr "Sin llamadas a grupos en la última hora"
 
 #: core/ui/ui_menus.c
 msgctxt "ZONE_ROW_CREATE"
@@ -2295,42 +2430,42 @@ msgstr "Sin canales"
 #: core/ui/ui_menus.c
 msgctxt "FAV_ROW_ADD_CURRENT"
 msgid "Add this channel"
-msgstr ""
+msgstr "Añadir este canal"
 
 #: core/ui/ui_menus.c
 msgctxt "FAV_TOAST_NOT_A_CHANNEL"
 msgid "Not on a channel"
-msgstr ""
-
-#: core/ui/ui_menus.c
-msgctxt "FAV_TOAST_BUSY"
-msgid "Saving, try again"
-msgstr ""
+msgstr "No está en un canal"
 
 #: core/ui/ui_menus.c
 msgctxt "FAV_TOAST_ALREADY"
 msgid "Already a favorite"
-msgstr ""
+msgstr "Ya es favorito"
 
 #: core/ui/ui_menus.c
 msgctxt "FAV_TOAST_FULL"
 msgid "Favorites full: hold OK on one to remove it"
-msgstr ""
+msgstr "Favoritos llenos: mantén OK en uno para quitarlo"
 
 #: core/ui/ui_menus.c
 msgctxt "FAV_TOAST_ADDED"
 msgid "Added to Favorites"
-msgstr ""
+msgstr "Añadido a Favoritos"
+
+#: core/ui/ui_menus.c
+msgctxt "RESTRICTED_TOAST_FAV"
+msgid "Restricted Mode: OK picks a channel"
+msgstr "OK elige un canal"
 
 #: core/ui/ui_menus.c
 msgctxt "FAV_TOAST_REMOVED"
 msgid "Removed from Favorites"
-msgstr ""
+msgstr "Quitado de Favoritos"
 
 #: core/ui/ui_menus.c
 msgctxt "FAV_HINT"
 msgid "{OK go  hold OK remove  Back|OK go  hold OK remove}"
-msgstr ""
+msgstr "{OK ir  mantener OK quitar  Atrás|OK ir  mantener OK quitar}"
 
 #: core/ui/ui_menus.c
 msgctxt "CHAN_TITLE_NEW"
@@ -3765,7 +3900,7 @@ msgstr "Estándar"
 #: core/ui/ui_menus.c
 msgctxt "SET_VALUE_ZONE_STYLE_SAME"
 msgid "Same"
-msgstr ""
+msgstr "Igual"
 
 #: core/ui/ui_menus.c
 msgctxt "VALUE_DEFAULT"
@@ -3962,21 +4097,6 @@ msgctxt "SIG_VALUE_SPEAKER_AIR"
 msgid "Speaker + air"
 msgstr "Altavoz + aire"
 
-#: core/ui/ui_menus.c
-msgctxt "SET_VALUE_CLOCK_12H"
-msgid "12-hour"
-msgstr ""
-
-#: core/ui/ui_menus.c
-msgctxt "SET_VALUE_CLOCK_24H"
-msgid "24-hour"
-msgstr ""
-
-#: core/ui/ui_menus.c
-msgctxt "VALUE_20_MIN"
-msgid "20 min"
-msgstr ""
-
 #: core/ui/ui_menus.c core/ui/ui_screens.c
 msgctxt "TITLE_VOLUME"
 msgid "Volume"
@@ -4135,37 +4255,27 @@ msgstr "Estilo visual"
 #: core/ui/ui_menus.c
 msgctxt "SET_LABEL_NIGHT_STYLE"
 msgid "Auto Night Style"
-msgstr ""
+msgstr "Estilo nocturno auto"
 
 #: core/ui/ui_menus.c
 msgctxt "SET_LABEL_ZONE_STYLE"
 msgid "Zone style"
-msgstr ""
+msgstr "Estilo de zona"
 
 #: core/ui/ui_menus.c
 msgctxt "SET_LABEL_ZONE_STYLES_RESET"
 msgid "Reset all zone styles"
-msgstr ""
+msgstr "Restablecer estilos de zona"
 
 #: core/ui/ui_menus.c
 msgctxt "SET_LABEL_SIGNAL_REPORT"
 msgid "Signal report"
-msgstr ""
+msgstr "Reporte de señal"
 
 #: core/ui/ui_menus.c
-msgctxt "SET_LABEL_BIG_CLOCK"
-msgid "Big clock"
-msgstr ""
-
-#: core/ui/ui_menus.c
-msgctxt "SET_LABEL_CLOCK_OFFSET"
-msgid "Clock offset"
-msgstr ""
-
-#: core/ui/ui_menus.c
-msgctxt "SET_LABEL_CLOCK_OFF"
-msgid "Clock screen off"
-msgstr ""
+msgctxt "SET_LABEL_TX_RING"
+msgid "Transmit timer ring"
+msgstr "Anillo de tiempo TX"
 
 #: core/ui/ui_menus.c
 msgctxt "SET_LABEL_LANGUAGE"
@@ -4665,7 +4775,7 @@ msgstr "Diagnóstico: no disponible"
 #: core/ui/ui_menus.c
 msgctxt "TOAST_ZONE_STYLES_RESET"
 msgid "All zones: Visual style"
-msgstr ""
+msgstr "Zonas: estilo visual"
 
 #: core/ui/ui_menus.c
 msgctxt "GPS_POSITION_SAVED"
@@ -5643,6 +5753,11 @@ msgid "OK tune  Back delete"
 msgstr "OK ir  Atrás borrar"
 
 #: core/ui/ui_screens.c
+msgctxt "RESTRICTED_HINT"
+msgid "{Restricted: OK Favorites|Restricted}"
+msgstr "{Restringido: OK Favoritos|Restringido}"
+
+#: core/ui/ui_screens.c
 msgctxt "HOME_HINT_SCANNING"
 msgid "# skip  Back stop scan"
 msgstr "# saltar  Atrás parar"
@@ -5736,6 +5851,11 @@ msgstr ""
 msgctxt "DUAL_HINT_OPTIONS_AB"
 msgid "# options  Back A/B"
 msgstr ""
+
+#: core/ui/ui_screens.c
+msgctxt "BUDDY_CARD_HEAD"
+msgid "BUDDY ON THE AIR"
+msgstr "AMIGO EN EL AIRE"
 
 #: core/ui/ui_screens.c
 msgctxt "BANNER_HINT_OPEN"

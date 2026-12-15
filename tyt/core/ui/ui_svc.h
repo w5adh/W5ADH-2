@@ -475,9 +475,8 @@ typedef enum {
 	UI_SET_NIGHT_STYLE,
 	UI_SET_SIGNAL_REPORT,	// Capsule: 1 (the default) the received signal's strength shown after each call heard
 	UI_SET_ZONE_STYLE,	// Capsule: the zone in use's own Visual style, 0 none (the saved one), n: UI_STYLE_* n - 1
-	UI_SET_BIG_CLOCK,	// Capsule: Home's big clock after a minute untouched, 0 off (the default), 1 12-hour, 2 24-hour
-	UI_SET_CLOCK_OFFSET,	// Capsule: the big clock's hours from UTC, -12..14
-	UI_SET_CLOCK_OFF,	// Capsule: minutes the big clock shows (dimmed) before the screen goes off, 0 never
+	UI_SET_TX_RING,		// Capsule: the transmit timer ring round Home's bubble while transmitting, 1 on (default 0)
+	UI_SET_RESTRICTED,	// Capsule Restricted Mode: 1 on (read only: ui_svc_restricted_on / _off set it, with the PIN)
 	UI_SET_COUNT
 } ui_setting_t;
 
@@ -491,6 +490,8 @@ enum {
 	UI_STYLE_PURPLE, UI_STYLE_BLUE, UI_STYLE_GRAY, UI_STYLE_GREEN, UI_STYLE_LIGHT_BLUE, UI_STYLE_RWB,
 	UI_STYLE_OKLAHOMA, UI_STYLE_MATRIX, UI_STYLE_REDLINE,
 	UI_STYLE_MONO,		// Capsule: black with white outlines and text; the picked row white with black text
+	UI_STYLE_DRIVE_DARK,	// Capsule Drive Dark: in-car dashboard colours, dark gray on black, blue selection
+	UI_STYLE_DRIVE_LIGHT,	// Capsule Drive Light: the same on a light screen, white bubbles
 	UI_STYLE_COUNT
 };
 
@@ -581,5 +582,29 @@ const char *ui_zone_style_zone(void);
 uint8_t ui_zone_style_now(void);
 // Every zone back to the Visual style: all zone styles removed (written by the storage job)
 bool ui_svc_zone_styles_clear(void);	// the zone in use's style as the UI last read or set it
+
+// Capsule Restricted Mode (Settings > General): on with a four-digit PIN, only Favorites and the volume; the same PIN
+// turns it off. A computer that opens a codeplug session on the cable turns it off too (the forgotten-PIN way out)
+bool ui_svc_restricted_on(const char *pin);
+bool ui_svc_restricted_check(const char *pin);
+bool ui_svc_restricted_off(void);
+void ui_svc_restricted_cps(void);	// hostlink: a codeplug session opened (any task); the UI turns the mode off
+bool ui_svc_restricted_cps_take(void);	// UI: whether one opened since it last asked
+
+// Capsule Buddies (codeplug records CODEPLUG_KEY_BUDDY ..): stations whose key-up chimes and shows a banner. A DMR
+// station by its ID, an FM one by its MDC-1200 unit ID, the rest by the callsign or ID they send
+#define UI_BUDDY_MAX	16
+enum { UI_BUDDY_DMR = 1, UI_BUDDY_MDC, UI_BUDDY_CALL };
+typedef struct {
+	uint16_t key;			// its codeplug record
+	uint8_t kind;			// UI_BUDDY_*
+	uint32_t id;			// DMR ID or MDC unit ID (UI_BUDDY_CALL: 0)
+	char label[17];			// as shown (UI_BUDDY_CALL: also what is matched, case ignored)
+} ui_buddy_t;
+uint8_t ui_svc_buddy_count(void);
+const ui_buddy_t *ui_svc_buddy(uint8_t i);
+int ui_svc_buddy_find(uint8_t kind, uint32_t id, const char *label);	// its index, -1 not a buddy
+bool ui_svc_buddy_add(uint8_t kind, uint32_t id, const char *label);
+bool ui_svc_buddy_remove(uint8_t i);
 
 #endif

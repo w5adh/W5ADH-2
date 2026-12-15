@@ -15,6 +15,7 @@
 #include <string.h>
 #include "board.h"
 #include "ui_svc.h"
+#include "fmt.h"
 #include "i18n.h"
 #include "radio/radio.h"
 #include "settings/settings.h"
@@ -310,18 +311,10 @@ static __attribute__((noinline)) int32_t setting_get_flash(uint8_t id)
 		return !(SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_NO_SIGNAL_REPORT);
 	case UI_SET_ZONE_STYLE:
 		return ui_zone_style_now();	// the UI's copy: no codeplug read from any task that asks
-	case UI_SET_BIG_CLOCK:
-		return (SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_CLOCK_MASK) >> SETTINGS_CAPSULE_CLOCK_SHIFT;
-	case UI_SET_CLOCK_OFF:
-	{
-		static const uint8_t mins[] = { 10, 5, 20, 30, 0 };
-		uint8_t c = SETTINGS_FIELD(clock_off);
-		return c < 5u ? mins[c] : 10;
-	}
-	case UI_SET_CLOCK_OFFSET: {
-		int8_t off = (int8_t)SETTINGS_FIELD(clock_utc_offset);
-		return off >= -12 && off <= 14 ? off : 0;
-	}
+	case UI_SET_TX_RING:
+		return (SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_TX_RING) != 0;
+	case UI_SET_RESTRICTED:
+		return (SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_RESTRICTED) != 0;
 	case UI_SET_NIGHT_STYLE: {
 		uint8_t night = SETTINGS_FIELD(night_style);
 		return CONFIG_THEME_BUBBLE && night <= UI_STYLE_COUNT ? night : 0;
@@ -533,20 +526,10 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
 	case UI_SET_ZONE_STYLE:
 		return ui_zone_style_zone() != NULL && value >= 0 && value <= UI_STYLE_COUNT &&
 		       ui_svc_zone_style_set(ui_zone_style_zone(), (uint8_t)value);
-	case UI_SET_BIG_CLOCK:
+	case UI_SET_TX_RING:
 		st = settings_begin();
-		st->capsule_flags = (uint8_t)((st->capsule_flags & ~SETTINGS_CAPSULE_CLOCK_MASK) |
-					      ((uint8_t)(value >= 0 && value <= 2 ? value : 0) << SETTINGS_CAPSULE_CLOCK_SHIFT));
-		settings_end(hal_millis());
-		return true;
-	case UI_SET_CLOCK_OFF:
-		st = settings_begin();
-		st->clock_off = (uint8_t)(value == 5 ? 1 : value == 20 ? 2 : value == 30 ? 3 : value == 0 ? 4 : 0);
-		settings_end(hal_millis());
-		return true;
-	case UI_SET_CLOCK_OFFSET:
-		st = settings_begin();
-		st->clock_utc_offset = (int8_t)(value < -12 ? -12 : value > 14 ? 14 : value);
+		st->capsule_flags = (uint8_t)(value != 0 ? st->capsule_flags | SETTINGS_CAPSULE_TX_RING :
+					      st->capsule_flags & ~SETTINGS_CAPSULE_TX_RING);
 		settings_end(hal_millis());
 		return true;
 	case UI_SET_SIGNAL_REPORT:
@@ -1867,4 +1850,189 @@ static void zone_styles_clear_job(void *ctx)
 bool ui_svc_zone_styles_clear(void)
 {
 	return !job_busy() && storage_job_post(zone_styles_clear_job, NULL);
+}
+
+// ======================= Capsule Restricted Mode =======================
+// On: SETTINGS_CAPSULE_RESTRICTED and the PIN in restricted_pin (BCD). The flag is new in this build, so the two bytes
+// an older save left there (the retired big clock's) never count as a PIN
+
+static bool pin_bcd(const char *pin, uint8_t out[2])
+{
+	for (int i = 0; i < 4; i++)
+		if (pin[i] < '0' || pin[i] > '9')
+			return false;
+	if (pin[4] != '\0')
+		return false;
+	out[0] = (uint8_t)(((pin[0] - '0') << 4) | (pin[1] - '0'));
+	out[1] = (uint8_t)(((pin[2] - '0') << 4) | (pin[3] - '0'));
+	return true;
+}
+
+bool ui_svc_restricted_on(const char *pin)
+{
+	uint8_t bcd[2];
+	if (pin == NULL || !pin_bcd(pin, bcd))
+		return false;
+	settings_t *st = settings_begin();
+	st->restricted_pin[0] = bcd[0];
+	st->restricted_pin[1] = bcd[1];
+	st->capsule_flags |= SETTINGS_CAPSULE_RESTRICTED;
+	settings_end(hal_millis());
+	return true;
+}
+
+bool ui_svc_restricted_check(const char *pin)
+{
+	static settings_t st;
+	uint8_t bcd[2];
+	settings_read(&st);
+	return pin != NULL && pin_bcd(pin, bcd) && (st.capsule_flags & SETTINGS_CAPSULE_RESTRICTED) &&
+	       st.restricted_pin[0] == bcd[0] && st.restricted_pin[1] == bcd[1];
+}
+
+bool ui_svc_restricted_off(void)
+{
+	settings_t *st = settings_begin();
+	st->capsule_flags &= (uint8_t)~SETTINGS_CAPSULE_RESTRICTED;
+	st->restricted_pin[0] = st->restricted_pin[1] = 0;
+	settings_end(hal_millis());
+	return true;
+}
+
+static volatile bool restricted_cps;
+
+void ui_svc_restricted_cps(void) { restricted_cps = true; }
+
+bool ui_svc_restricted_cps_take(void)
+{
+	bool was = restricted_cps;
+	restricted_cps = false;
+	return was;
+}
+
+// ======================= Capsule Buddies =======================
+// A record per buddy (CODEPLUG_KEY_BUDDY ..+ UI_BUDDY_MAX - 1): kind, the ID little-endian, then the label. The UI
+// reads a copy the storage task fills (buddies_load) at the first ask and after every change
+#define BD_LO	CODEPLUG_KEY_BUDDY
+#define BD_HI	(CODEPLUG_KEY_BUDDY + UI_BUDDY_MAX - 1u)
+static ui_buddy_t bd[UI_BUDDY_MAX], bd_new;
+static volatile uint8_t bd_n;
+static volatile bool bd_loaded, bd_loading;
+static uint16_t bd_remove_key;
+
+static void buddies_load(void)
+{
+	static codeplug_kv_cursor_t c;
+	static uint8_t rec[5 + 16];
+	uint16_t key;
+	int len;
+	uint8_t n = 0;
+	codeplug_kv_begin(&c, BD_LO, BD_HI);
+	while (n < UI_BUDDY_MAX && (len = codeplug_kv_next(&c, &key, rec, sizeof rec)) >= 0) {
+		if (len < 5 || rec[0] < UI_BUDDY_DMR || rec[0] > UI_BUDDY_CALL)
+			continue;
+		ui_buddy_t *b = &bd[n++];
+		b->key = key;
+		b->kind = rec[0];
+		b->id = (uint32_t)rec[1] | ((uint32_t)rec[2] << 8) | ((uint32_t)rec[3] << 16) | ((uint32_t)rec[4] << 24);
+		size_t l = (size_t)len - 5u;
+		if (l > sizeof b->label - 1u)
+			l = sizeof b->label - 1u;
+		memcpy(b->label, rec + 5, l);
+		b->label[l] = '\0';
+	}
+	bd_n = n;
+	bd_loaded = true;
+	bd_loading = false;
+}
+
+static void buddy_load_job(void *ctx)
+{
+	(void)ctx;
+	buddies_load();
+}
+
+static void buddy_job(void *ctx)
+{
+	(void)ctx;
+	static uint8_t rec[5 + 16];
+	bool ok = true;
+	if (bd_remove_key != 0) {
+		ok = codeplug_kv_remove(bd_remove_key);
+		bd_remove_key = 0;
+	} else {
+		// the first key no buddy has
+		uint16_t key = BD_LO;
+		for (bool clash = true; clash && key <= BD_HI;) {
+			clash = false;
+			for (uint8_t i = 0; i < bd_n; i++)
+				if (bd[i].key == key) {
+					clash = true;
+					key++;
+					break;
+				}
+		}
+		size_t l = strlen(bd_new.label);
+		rec[0] = bd_new.kind;
+		rec[1] = (uint8_t)bd_new.id;
+		rec[2] = (uint8_t)(bd_new.id >> 8);
+		rec[3] = (uint8_t)(bd_new.id >> 16);
+		rec[4] = (uint8_t)(bd_new.id >> 24);
+		memcpy(rec + 5, bd_new.label, l);
+		ok = key <= BD_HI && codeplug_kv_set(key, rec, (uint16_t)(5u + l));
+	}
+	if (!ok)
+		save_failed(TRN(STORE_ERR_CODEPLUG_WRITE, "Couldn't write the codeplug: not saved"));
+	buddies_load();
+}
+
+uint8_t ui_svc_buddy_count(void)
+{
+	if (!bd_loaded && !bd_loading && !job_busy() && storage_job_post(buddy_load_job, NULL))
+		bd_loading = true;
+	return bd_n;
+}
+
+const ui_buddy_t *ui_svc_buddy(uint8_t i) { return i < bd_n ? &bd[i] : NULL; }
+
+static bool same_text(const char *a, const char *b)
+{
+	for (;; a++, b++) {
+		char x = *a >= 'a' && *a <= 'z' ? (char)(*a - 32) : *a, y = *b >= 'a' && *b <= 'z' ? (char)(*b - 32) : *b;
+		if (x != y)
+			return false;
+		if (x == '\0')
+			return true;
+	}
+}
+
+int ui_svc_buddy_find(uint8_t kind, uint32_t id, const char *label)
+{
+	for (uint8_t i = 0; i < ui_svc_buddy_count(); i++) {
+		const ui_buddy_t *b = &bd[i];
+		if (b->kind != kind)
+			continue;
+		if (kind == UI_BUDDY_CALL ? label != NULL && same_text(b->label, label) : b->id == id)
+			return i;
+	}
+	return -1;
+}
+
+bool ui_svc_buddy_add(uint8_t kind, uint32_t id, const char *label)
+{
+	if (!bd_loaded || bd_n >= UI_BUDDY_MAX || job_busy() || label == NULL)
+		return false;
+	bd_new.kind = kind;
+	bd_new.id = id;
+	str_copy(bd_new.label, sizeof bd_new.label, label);
+	bd_remove_key = 0;
+	return storage_job_post(buddy_job, NULL);
+}
+
+bool ui_svc_buddy_remove(uint8_t i)
+{
+	if (i >= bd_n || job_busy())
+		return false;
+	bd_remove_key = bd[i].key;
+	return storage_job_post(buddy_job, NULL);
 }

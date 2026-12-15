@@ -78,6 +78,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "ui_sim.h"
 #if CONFIG_SATELLITE_TLE
 #include "satellite/store.h"
@@ -791,8 +792,75 @@ bool ui_svc_zone_styles_clear(void)
 	return true;
 }
 
+// Capsule Restricted Mode and Buddies, in RAM
+static char sim_rpin[5];
+static bool sim_restricted, sim_restricted_cps;
+bool ui_svc_restricted_on(const char *pin)
+{
+	snprintf(sim_rpin, sizeof sim_rpin, "%s", pin);
+	sim_restricted = true;
+	return true;
+}
+bool ui_svc_restricted_check(const char *pin) { return sim_restricted && strcmp(pin, sim_rpin) == 0; }
+bool ui_svc_restricted_off(void)
+{
+	sim_restricted = false;
+	return true;
+}
+void ui_svc_restricted_cps(void) { sim_restricted_cps = true; }
+bool ui_svc_restricted_cps_take(void)
+{
+	bool was = sim_restricted_cps;
+	sim_restricted_cps = false;
+	return was;
+}
+
+static ui_buddy_t sim_bd[UI_BUDDY_MAX];
+static uint8_t sim_bd_n;
+uint8_t ui_svc_buddy_count(void) { return sim_bd_n; }
+const ui_buddy_t *ui_svc_buddy(uint8_t i) { return i < sim_bd_n ? &sim_bd[i] : NULL; }
+int ui_svc_buddy_find(uint8_t kind, uint32_t id, const char *label)
+{
+	for (uint8_t i = 0; i < sim_bd_n; i++) {
+		if (sim_bd[i].kind != kind)
+			continue;
+		if (kind == UI_BUDDY_CALL ? label != NULL && strcasecmp(label, sim_bd[i].label) == 0 : sim_bd[i].id == id)
+			return i;
+	}
+	return -1;
+}
+bool ui_svc_buddy_add(uint8_t kind, uint32_t id, const char *label)
+{
+	if (sim_bd_n >= UI_BUDDY_MAX)
+		return false;
+	uint16_t key = 0x7D00u;
+	for (bool used = true; used; key++) {
+		used = false;
+		for (uint8_t i = 0; i < sim_bd_n; i++)
+			used |= sim_bd[i].key == key;
+		if (!used)
+			break;
+	}
+	ui_buddy_t *b = &sim_bd[sim_bd_n++];
+	b->key = key;
+	b->kind = kind;
+	b->id = id;
+	snprintf(b->label, sizeof b->label, "%s", label);
+	return true;
+}
+bool ui_svc_buddy_remove(uint8_t i)
+{
+	if (i >= sim_bd_n)
+		return false;
+	memmove(&sim_bd[i], &sim_bd[i + 1], (size_t)(sim_bd_n - i - 1u) * sizeof sim_bd[0]);
+	sim_bd_n--;
+	return true;
+}
+
 int32_t ui_svc_setting_get(uint8_t id)
 {
+	if (id == UI_SET_RESTRICTED)
+		return sim_restricted;
 	if (id == UI_SET_ZONE_STYLE)
 		return ui_zone_style_zone() != NULL ? ui_svc_zone_style(ui_zone_style_zone()) : 0;
 	return id >= UI_SET_RAM_COUNT && id < UI_SET_COUNT ? sim_late[id - UI_SET_RAM_COUNT] : ui_svc_ram_get(id);
@@ -2784,7 +2852,8 @@ void sim_reset(const sim_geom_t *g, sim_map_t map)
 {
 	memset(sim_zone_styles, 0, sizeof sim_zone_styles);
 	sim_late[UI_SET_SIGNAL_REPORT - UI_SET_RAM_COUNT] = 1;
-	sim_late[UI_SET_CLOCK_OFF - UI_SET_RAM_COUNT] = 10;	// the firmware's default: 10 minutes	// the firmware's default: on
+	sim_restricted = sim_restricted_cps = false;
+	sim_bd_n = 0;
 	sim_utc_hms = 123519;
 	emergency_on = false;
 	sim_foreign = sim_held = false;
@@ -3391,6 +3460,13 @@ static bool run_token(char *t, char *err, size_t len)
 		radio_req_monitor(down);	// the radio first, as on the radio (see `mon`)
 		ui_app_key(&ev);
 		advance(200);
+		return true;
+	}
+	if (strcmp(t, "txring") == 0) {	// Capsule: the transmit timer ring on, with a time-out (s, default 180)
+		ui_svc_setting_set(UI_SET_TX_RING, 1);
+		ui_apply_setting(UI_SET_TX_RING, 1);
+		view.tot_s = (uint16_t)(arg != NULL ? atoi(arg) : 180);
+		changed();
 		return true;
 	}
 	if (strcmp(t, "wait") == 0) {

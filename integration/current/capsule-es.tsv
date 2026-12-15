@@ -100,3 +100,28 @@ QUICK_LABEL_DEST	{Destino|Dest}
 QUICK_NXDN_RATE	Velocidad NXDN
 STUB_TITLE_PROGRAMMING	Programando
 STUB_HINT_KEEP_CABLE	Mantén el cable conectado
+TITLE_BUDDIES	Amigos
+BUDDY_KIND_CALL	Indicativo
+BUDDY_ROW_HOW	Añadir: # mientras habla
+BUDDY_TOAST_HOW	Pulsa # mientras habla, luego OK
+BUDDY_TOAST_HOLD	Mantén OK para quitar
+BUDDY_TOAST_REMOVED	Quitado de Amigos
+BUDDY_HINT	{mantener OK quitar  Atrás|mantener OK quitar}
+BUDDY_ROW_REMOVE	Quitar de Amigos
+BUDDY_ROW_ADD	Añadir a Amigos
+BUDDY_ROW_ACTIONS	Acciones del llamante
+BUDDY_TOAST_FULL	Amigos lleno: quita uno
+BUDDY_TOAST_ADDED	Añadido a Amigos
+HINT_OK_BACK	OK  Atrás
+TITLE_RESTRICTED	Modo restringido
+RPIN_UNLOCK	PIN para desbloquear
+RPIN_NEW	Elige un PIN de 4 dígitos
+RPIN_FORGOT	¿Olvidado? Flasher web
+RESTRICTED_TOAST_OFF	Modo restringido desactivado
+RESTRICTED_TOAST_ON	Modo restringido activado
+RESTRICTED_TOAST_FAV	OK elige un canal
+RESTRICTED_TOAST_KEY	Mantén OK para desbloquear
+RESTRICTED_TOAST_CPS	Modo restringido off: PC conectado
+SET_LABEL_TX_RING	Anillo de tiempo TX
+RESTRICTED_HINT	{Restringido: OK Favoritos|Restringido}
+BUDDY_CARD_HEAD	AMIGO EN EL AIRE
