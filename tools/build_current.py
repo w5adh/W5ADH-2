@@ -529,7 +529,7 @@ def main():
 	if args.no_mdc1200 or 'aprs' in disabled:
 		disabled.add('mdc1200')
 	dstar = 'dstar' not in disabled
-	prepare(tree, dstar)
+	prepare(tree, True)	# test only: the D-STAR-tree patches, built without D-STAR
 	if args.p25_phase2:
 		run('git', 'apply', '--binary', PATCH_DIR / 'p25-phase2.patch', cwd=tree)
 		if args.p25_phase2_calibration:
