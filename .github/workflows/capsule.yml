@@ -32,6 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.next.outputs.version }}
+      replace: ${{ steps.next.outputs.replace }}
     steps:
       - uses: actions/checkout@v4
       - name: Next release number
@@ -44,6 +45,16 @@ jobs:
           # capsule-next.txt names the next release when it isn't simply the next minor (2.1.1); once that release
           # exists the numbering goes on as usual
           NEXT=$(tr -d ' \r\n' < capsule-next.txt 2>/dev/null || true)
+          # capsule-replace.txt names a published release to rebuild in place: its files replaced by this build's, its
+          # tag moved here (only when the owner asks for it; the file is removed again once that release is done)
+          REPLACE=$(tr -d ' \r\n' < capsule-replace.txt 2>/dev/null || true)
+          if [ -n "$REPLACE" ] && gh release view "Capsule_v$REPLACE" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$REPLACE" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' || { echo "not a release number: $REPLACE"; exit 1; }
+            echo "Capsule_v$REPLACE, rebuilt in place"
+            echo "version=$REPLACE" >> "$GITHUB_OUTPUT"
+            echo "replace=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -n "${INPUT_VERSION:-}" ]; then
             V="$INPUT_VERSION"
           elif [ -n "$NEXT" ] && ! gh release view "Capsule_v$NEXT" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -213,5 +224,12 @@ jobs:
           TAG="Capsule_v$VERSION"
           printf 'Capsule %s (codec-free) for the Baofeng DM-32UV, TYT MD-380 (UHF) and TYT MD-UV380 / MD-UV390 (5 W), built from %s.\n\nFlash it at https://w5adh.github.io/w5adh-flasher/\n' \
             "$VERSION" "${GITHUB_SHA::8}" > notes.md
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
-            --title "$TAG" --notes-file notes.md
+          if [ "${{ needs.version.outputs.replace }}" = "true" ]; then
+            # the same release, rebuilt: its tag moved to this commit, its files replaced, still the latest
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md --latest
+          else
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+              --title "$TAG" --notes-file notes.md
+          fi
