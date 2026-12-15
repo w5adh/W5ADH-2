@@ -123,26 +123,27 @@ index 8075d25..c51c4db 100644
  // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field
  // allows 16 pages (3776 bytes)
 diff --git a/core/ui/custom_ui.inc b/core/ui/custom_ui.inc
-index edd7495..ff22448 100644
+index edd7495..b346dc7 100644
 --- a/core/ui/custom_ui.inc
 +++ b/core/ui/custom_ui.inc
-@@ -148,6 +148,15 @@ static void cu_pal(void)
+@@ -148,6 +148,16 @@ static void cu_pal(void)
  		cu_p.line = RGB565(100, 20, 16);
  		cu_p.tx = CU_WHITE;
  		break;
-+	case UI_STYLE_CUSTOM_MONO:	// black with white outlines and text; the selection is white with black text and outline
++	case UI_STYLE_CUSTOM_MONO:	// black with white outlines and text; the selection is white with black text and outline; a call green
 +		cu_p.box = RGB565(0, 0, 8);
 +		cu_p.tan = cu_p.sel = cu_p.box_line = cu_p.heard = cu_p.tag_line = cu_p.tag_ink = CU_WHITE;
 +		cu_p.ink = cu_p.rxink = RGB565(8, 8, 10);
 +		cu_p.sel_line = RGB565(8, 8, 10);	// black: the white bubble's edge against its white neighbours' outlines
 +		cu_p.dim = RGB565(150, 150, 150);
 +		cu_p.line = RGB565(90, 90, 90);
-+		cu_p.rx = cu_p.tx = CU_WHITE;
++		cu_p.rx = RGB565(40, 214, 72);	// a call is green: the caller, the signal bars, the RX tag
++		cu_p.tx = CU_WHITE;
 +		break;
  	case UI_STYLE_CUSTOM_GREEN:	// green bubbles, white text and selection; a call turns black, a transmission white
  		cu_p.box = CU_GREEN;
  		cu_p.tan = CU_WHITE;
-@@ -223,7 +232,7 @@ static void cu_bubble_outline(int x, int y, int w, int h, int r, int t, color_t
+@@ -223,7 +233,7 @@ static void cu_bubble_outline(int x, int y, int w, int h, int r, int t, color_t
  	cu_bubble_fill(x + t, y + t, w - 2 * t, h - 2 * t, r > t ? r - t : 1, inner);
  }
  
@@ -151,7 +152,7 @@ index edd7495..ff22448 100644
  static void cu_bubble(int x, int y, int w, int h, int r, color_t c)
  {
  	if (c == cu_p.box && cu_p.box_line != 0)
-@@ -241,11 +250,21 @@ static void cu_bubble_sel(int x, int y, int w, int h, int r, color_t bg)
+@@ -241,11 +251,21 @@ static void cu_bubble_sel(int x, int y, int w, int h, int r, color_t bg)
  		cu_bubble(x, y, w, h, r, bg);
  }
  
@@ -175,7 +176,7 @@ index edd7495..ff22448 100644
  	out[i] = 0;
  }
  
-@@ -574,7 +593,7 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
+@@ -574,7 +594,7 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
  	char tag[8];
  	sbuf_t tb;
  	if (s->locked) {
@@ -184,7 +185,7 @@ index edd7495..ff22448 100644
  		if (x + cu_tw(tn, t) <= room_end)
  			x += cu_text(tn, x, cy, t, CU_AMBER, CU_LEFT, 999) + 6;
  	}
-@@ -613,7 +632,7 @@ static void cu_bar(const ui_state_t *s, const char *left, const char *mid, const
+@@ -613,7 +633,7 @@ static void cu_bar(const ui_state_t *s, const char *left, const char *mid, const
  	int lw = cu_text(big, 14, cy, left, CU_TAN, CU_LEFT, w / 3);
  	int rw = cu_text(big, w - 14, cy, right, CU_TAN, CU_RIGHT, w / 3);
  	if (mid != NULL && mid[0])
@@ -193,7 +194,7 @@ index edd7495..ff22448 100644
  }
  
  // ---- Home -----------------------------------------------------------------------------------------------------
-@@ -623,15 +642,15 @@ static const char *cu_tx_word(const radio_view_t *v)
+@@ -623,15 +643,15 @@ static const char *cu_tx_word(const radio_view_t *v)
  #if CONFIG_DMR
  	if (v->ch.mode == RADIO_MODE_DMR) {
  		switch (v->dmr.state) {
@@ -215,7 +216,7 @@ index edd7495..ff22448 100644
  }
  
  #if CONFIG_DUAL_WATCH
-@@ -712,7 +731,7 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
+@@ -712,7 +732,7 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
  	cu_strip(v, s, v->state, NULL);
  	cu_dual_pane(v, s, 0, top, ph);
  	cu_dual_pane(v, s, 1, top + ph + CU_GAP, ph);
@@ -224,7 +225,7 @@ index edd7495..ff22448 100644
  	ui_draw_banner(s);
  	return true;
  }
-@@ -764,10 +783,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
+@@ -764,10 +784,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
  	else if (sec >= 60u) { n = sec / 60u; unit = 'm'; }
  	sbuf_t b;
  	sb_init(&b, out, cap);
@@ -241,7 +242,7 @@ index edd7495..ff22448 100644
  }
  
  // The rows under the main bubble: the last calls heard, newest first. Where the radio keeps no list (an air mode) the
-@@ -813,6 +838,19 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
+@@ -813,6 +839,19 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
  		}
  		return;
  	}
@@ -261,7 +262,7 @@ index edd7495..ff22448 100644
  #if CONFIG_UI_KAWAII && (CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_M17 || CONFIG_DSTAR)
  	int idx = classic_air_index(v);
  	if (idx >= 0) {
-@@ -860,9 +898,164 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
+@@ -860,9 +899,164 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
  
  // The entry points are not inlined: merged into ui_draw_home, ui_draw_list and ui_draw_quick they grew those frames
  // and the UI task's stack check (tools/stack_check.py) came out 32 bytes over
@@ -426,7 +427,7 @@ index edd7495..ff22448 100644
  #if CONFIG_DUAL_WATCH
  	if (s->dual.on)
  		return false;	// the stock Home hands dual watch to ui_draw_home_dual, which this style also draws
-@@ -942,6 +1135,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -942,6 +1136,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  			}
  		}
  		rx = receiving;
@@ -441,7 +442,7 @@ index edd7495..ff22448 100644
  	}
  	(void)caller;
  
-@@ -1028,7 +1229,7 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -1028,7 +1230,7 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  			 receiving ? cu_rssi_segments(v->rssi_dbm, true) : 0, CU_RXC, CU_DIM);
  	}
  	cu_heard(v, s, heard_y, heard_rows);
@@ -450,7 +451,7 @@ index edd7495..ff22448 100644
  	ui_draw_banner(s);
  	return true;
  }
-@@ -1106,7 +1307,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+@@ -1106,7 +1308,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
  	tt[0] = 0;
  	if (title != NULL)
  		cu_upper(tt, sizeof tt, title);
@@ -459,7 +460,7 @@ index edd7495..ff22448 100644
  	int cy = h - CU_BAR_H - CU_STRIP_Y + CU_BAR_H / 2;
  	if (first > 0)
  		for (int k = 0; k < 7; k++)
-@@ -1160,7 +1361,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
+@@ -1160,7 +1362,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
  		cu_upper(vup, sizeof vup, shown);
  		cu_text_px(40, x + tw / 2, y + th - th * 2 / 5, vup, fg, CU_CENTER, tw - 2);
  	}
