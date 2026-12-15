@@ -135,10 +135,22 @@ static const bub_pal_t bub_pal[UI_STYLE_COUNT] = {
 	// the picked row's black outline: a hair off black, since 0 means none
 	[UI_STYLE_MONO]		= { BLK, WHT, BLK, WHT, WHT, WHT, BLK, RGB565(8, 8, 8) },
 	// Capsule Drive: in-car dashboard colours, blue selection with white text
-	[UI_STYLE_DRIVE_DARK]	= { BLK, WHT, RGB565(44, 44, 46), WHT, 0, RGB565(10, 132, 255), WHT, 0 },
-	[UI_STYLE_DRIVE_LIGHT]	= { RGB565(242, 242, 247), RGB565(17, 17, 20), WHT, RGB565(17, 17, 20), RGB565(209, 209, 214),
+	[UI_STYLE_DRIVE_DARK]	= { BLK, WHT, RGB565(38, 38, 42), WHT, 0, RGB565(10, 132, 255), WHT, 0 },
+	[UI_STYLE_DRIVE_LIGHT]	= { RGB565(236, 236, 242), RGB565(20, 20, 24), WHT, RGB565(20, 20, 24), RGB565(214, 214, 222),
 				    RGB565(0, 122, 255), WHT, 0 },
 };
+
+// Drive Night / Drive Day: the dashboard's green, orange, blue and teal in turn (list numbers); other: c
+color_t ui_drive_accent(unsigned i, color_t c)
+{
+	static const color_t night[4] = { RGB565(48, 209, 88), RGB565(255, 159, 10), RGB565(10, 132, 255), RGB565(100, 210, 255) };
+	static const color_t day[4] = { RGB565(40, 170, 75), RGB565(240, 135, 0), RGB565(0, 122, 255), RGB565(10, 150, 210) };
+	if (ui_style == UI_STYLE_DRIVE_DARK)
+		return night[i & 3u];
+	if (ui_style == UI_STYLE_DRIVE_LIGHT)
+		return day[i & 3u];
+	return c;
+}
 
 #define BUB	(&bub_pal[ui_style < UI_STYLE_COUNT ? ui_style : UI_STYLE_BUBBLE])
 
@@ -4255,7 +4267,7 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
 			fg = bfg;
 			if (!(it.flags & UI_ITEM_TEMP) || focus)
 				vfg = bvfg;
-			numc = focus ? bfg : bvfg;
+			numc = focus ? bfg : ui_drive_accent((unsigned)(it.num - '1'), bvfg);	// Drive: numbers in turn
 			focus = false;		// drawn: the colors below stay
 		}
 #endif

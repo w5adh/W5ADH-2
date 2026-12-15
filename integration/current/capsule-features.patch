@@ -1,5 +1,5 @@
 diff --git a/config/features.mk b/config/features.mk
-index 1114f63..9b08bef 100644
+index 1114f63..cdca40c 100644
 --- a/config/features.mk
 +++ b/config/features.mk
 @@ -177,6 +177,10 @@ CONFIG_FONT_BIG ?= n
@@ -22,7 +22,18 @@ index 1114f63..9b08bef 100644
  	RX_EXT RX_EXT_ON AIR_AES VOX REF_TRIM BATTERY_SAVE VIBRATE GPS AUDIO_PROBE STUB_ENTRY NAND_STORAGE CRASH_LOG CRASH_SCREEN CRASH_REPORT WATCHDOG FAULT_TRACE AM_RX BCAST_FM SPLASH_IMAGE APRS APRS_AFSK APRS_DMR APRS_RX APRS_IGATE GPS_SKY GPS_UTM KEY_ASSIGN CHANNEL_LIST CHANNEL_EDIT ZONE_EDIT CONTACT_EDIT VOLUME_BAR P25 P25_TRUNK P25_DES NXDN NXDN_SCRAMBLER YSF M17 DSTAR AIR_RAW UI_KAWAII MDC1200
  
  # The panel's width in pixels: the display class the board's board.toml names (hardware.gallery = "160x128", the width
-@@ -444,6 +448,7 @@ ifneq ($(call feature_on,SUBTONE),)
+@@ -430,6 +434,10 @@ override CONFIG_MONITOR_SCAN := n
+ override CONFIG_CW := n
+ endif
+ 
++# Capsule band scope (Tools): sweeps the receiver around a frequency with Frequency Scan's RX ownership
++CONFIG_BAND_SCOPE := $(CONFIG_MONITOR_SCAN)
++FEATURES += BAND_SCOPE
++
+ # Dependencies
+ feature_on = $(filter y,$(CONFIG_$(1)))
+ $(foreach f,MONITOR_SCAN CW,$(if $(and $(call feature_on,$(f)),$(if $(and $(call feature_on,FM),$(call feature_on,VFO)),,x)),$(error CONFIG_$(f)=y needs CONFIG_FM=y and CONFIG_VFO=y)))
+@@ -444,6 +452,7 @@ ifneq ($(call feature_on,SUBTONE),)
    endif
  endif
  $(foreach f,IDDB_COMPACT VOICE_CAPTURE DMR_REPLAY DMR_CRC_DIAG DMR_PRIVACY DMR_TALKER_ALIAS DMR_GPS DMR_SMS DMR_ARS DMR_LRRP DMR_SIGNALING DMR_EMERGENCY DMR_ROAMING DMR_TRUNK DMR_IP_GATEWAY ZONE_SHARE DMR_UDP_COMPRESS NET_TCP NET_KISS NET_HTTP NET_HTTP_GZIP NET_RIGCTL NET_APRSIS NET_USRP MDNS TFTP SFR HOTSPOT APRS_DMR,$(if $(and $(call feature_on,$(f)),$(if $(call feature_on,DMR),,x)),$(error CONFIG_$(f)=y needs CONFIG_DMR=y)))
@@ -63,10 +74,20 @@ index 94378f2..cf3407a 100644
  
  // How a key's value is encoded (docs/spec/codeplug-settings.md 3.1): the encoding, never a width. A type is never
 diff --git a/core/config.h b/core/config.h
-index e709cc6..7f2dbab 100644
+index e709cc6..ac7c08b 100644
 --- a/core/config.h
 +++ b/core/config.h
-@@ -209,6 +209,10 @@
+@@ -19,6 +19,9 @@
+ #ifndef CONFIG_MONITOR_SCAN
+ #define CONFIG_MONITOR_SCAN 0
+ #endif
++#ifndef CONFIG_BAND_SCOPE
++#define CONFIG_BAND_SCOPE 0
++#endif
+ #ifndef CONFIG_DMR
+ #define CONFIG_DMR			1
+ #endif
+@@ -209,6 +212,10 @@
  #define CONFIG_LANG_ZH			0
  #endif
  #define CONFIG_LANG_ANY			(CONFIG_LANG_ES || CONFIG_LANG_IT || CONFIG_LANG_FR || CONFIG_LANG_ZH)
@@ -99,6 +120,226 @@ index a2e6795..3d72dcd 100644
  		mode = HOSTLINK_CPS;
  		cps_handler(buf, len, now);
  	}
+diff --git a/core/radio/radio.h b/core/radio/radio.h
+index 7a42116..37cf3ef 100644
+--- a/core/radio/radio.h
++++ b/core/radio/radio.h
+@@ -467,6 +467,19 @@ typedef struct {
+ } radio_monitor_view_t;
+ #endif
+ 
++#if CONFIG_BAND_SCOPE
++// Capsule band scope: the receiver swept over n frequencies from lo_hz, step_hz apart, the level heard at each (dBm,
++// -128 none yet or not allowed). pos: the next to be measured; sweep counts finished passes
++#define RADIO_SCOPE_BINS	48
++typedef struct {
++	uint32_t lo_hz, step_hz;
++	uint16_t sweep;
++	uint8_t n, pos;
++	bool on;
++	int8_t dbm[RADIO_SCOPE_BINS];
++} radio_scope_view_t;
++#endif
++
+ typedef struct {
+ 	radio_state_t state;
+ 	uint8_t tx_deny;	// tx_deny_t, while RS_TX_DENIED
+@@ -487,6 +500,9 @@ typedef struct {
+ 	bool talkaround;	// transmit on the RX frequency for this conventional channel or VFO
+ #if CONFIG_MONITOR_SCAN
+ 	radio_monitor_view_t monitor_scan;
++#endif
++#if CONFIG_BAND_SCOPE
++	radio_scope_view_t scope;
+ #endif
+ 	bool tone_ok;		// the RX tone or code is heard (debounced; true when the channel has no RX tone)
+ 	int16_t rssi_dbm;
+@@ -668,6 +684,11 @@ void radio_req_zone_pos(uint16_t pos);		// jump to a position in the zone
+ void radio_req_zone(uint16_t index);
+ void radio_req_vfo(bool on);
+ void radio_req_vfo_step(int8_t dir);
++#if CONFIG_BAND_SCOPE
++// Capsule band scope: sweep n (1..RADIO_SCOPE_BINS) frequencies from lo_hz; n = 0 stops, then tunes the VFO to tune_hz
++// when it isn't 0 (the scope's peak)
++bool radio_req_scope(uint32_t lo_hz, uint32_t step_hz, uint8_t n, uint32_t tune_hz);
++#endif
+ void radio_req_vfo_set(uint32_t hz);		// RX frequency; TX keeps a split's offset where it can transmit, else = RX
+ void radio_req_vfo_tx(uint32_t hz);		// the VFO's TX frequency (split), 0 = simplex; in the VFO only
+ // Copy to VFO: what is in effect on the channel now (temporary changes too) becomes the VFO's own settings and the VFO
+diff --git a/core/radio/radio_sm.c b/core/radio/radio_sm.c
+index 87903b9..7839b37 100644
+--- a/core/radio/radio_sm.c
++++ b/core/radio/radio_sm.c
+@@ -10360,6 +10360,10 @@ static void monitor_close_audio(radio_sm_t *sm)
+ 
+ static bool monitor_stop(radio_sm_t *sm, uint32_t now_ms)
+ {
++#if CONFIG_BAND_SCOPE
++	sm->scope_on = false;
++	sm->view.scope.on = false;
++#endif
+ 	monitor_close_audio(sm);
+ 	sm->monitor_clock = now_ms;
+ 	bool ok = mc_session_stop(&sm->monitor_session, &monitor_ops, sm);
+@@ -10593,6 +10597,80 @@ static uint8_t monitor_evidence(radio_sm_t *sm, const radio_status_t *st, uint32
+ 	return MC_UNKNOWN;
+ }
+ 
++#if CONFIG_BAND_SCOPE
++// ---- Capsule band scope ----
++// The receiver (owned as Frequency Scan owns it: TX blocked, the channel saved and put back) steps through the
++// frequencies, SCOPE_SETTLE_MS on each, and the level heard there goes in view.scope. Silent: no audio while sweeping
++#define SCOPE_SETTLE_MS	20u
++
++static void scope_tune(radio_sm_t *sm)
++{
++	radio_scope_view_t *v = &sm->view.scope;
++	for (uint8_t tries = 0; tries < v->n; tries++) {
++		uint32_t hz = v->lo_hz + (uint32_t)v->pos * v->step_hz;
++		if (monitor_allowed(hz, NULL) && monitor_tune_profile(sm, hz, NULL))
++			return;
++		v->dbm[v->pos] = -128;	// a frequency the radio may not receive: empty
++		if (++v->pos >= v->n) {
++			v->pos = 0;
++			v->sweep++;
++		}
++	}
++}
++
++static void scope_request(radio_sm_t *sm, int32_t lo, uint32_t arg2, uint32_t now_ms)
++{
++	if (lo <= 0) {	// stop, and maybe go to the peak in the VFO
++		if (!sm->scope_on)
++			return;
++		if (!monitor_stop(sm, now_ms) || arg2 == 0)
++			return;
++		radio_req_t r = { .type = RREQ_VFO, .arg = 1 };
++		radio_sm_request(sm, &r, now_ms);
++		r = (radio_req_t){ .type = RREQ_VFO_SET, .arg = (int32_t)arg2 };
++		radio_sm_request(sm, &r, now_ms);
++		return;
++	}
++	radio_scope_view_t *v = &sm->view.scope;
++	uint8_t n = (uint8_t)(arg2 >> 24);
++	if (!sm->scope_on) {
++		if (sm->monitor_session.owns_rx || !monitor_acquire(sm))
++			return;
++		sm->monitor_session.owns_rx = true;
++		sm->monitor_session.restore_fault = false;
++		sm->monitor_session.scan.state = MC_OFF;
++		sm->monitor_clock = now_ms;
++		sm->scope_on = true;
++	}
++	v->lo_hz = (uint32_t)lo;
++	v->step_hz = arg2 & 0xFFFFFFu;
++	v->n = n;
++	v->pos = 0;
++	v->on = true;
++	memset(v->dbm, -128, sizeof v->dbm);
++	scope_tune(sm);
++	changed(sm);
++}
++
++static void scope_tick(radio_sm_t *sm, uint32_t now_ms)
++{
++	radio_scope_view_t *v = &sm->view.scope;
++	if (now_ms - sm->monitor_probe_ms < SCOPE_SETTLE_MS)
++		return;
++	radio_status_t st = { 0 };
++	board.radio->status(&st);
++	int16_t d = st.rssi_dbm < 0 ? st.rssi_dbm : -127;
++	v->dbm[v->pos] = (int8_t)(d < -127 ? -127 : d);
++	if (++v->pos >= v->n) {
++		v->pos = 0;
++		v->sweep++;
++	}
++	if ((v->pos & 3u) == 0)
++		changed(sm);	// the screen follows every fourth step
++	scope_tune(sm);
++}
++#endif
++
+ static void monitor_tick(radio_sm_t *sm, uint32_t now_ms)
+ {
+ 	struct mc_session *session = &sm->monitor_session;
+@@ -11104,6 +11182,12 @@ static void cw_tool_tick(radio_sm_t *sm, uint32_t now_ms)
+ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
+ {
+ #if CONFIG_MONITOR_SCAN
++#if CONFIG_BAND_SCOPE
++	if (req->type == RREQ_SCOPE) {
++		scope_request(sm, req->arg, req->arg2, now_ms);
++		return;
++	}
++#endif
+ 	if (req->type == RREQ_MONITOR_SCAN) {
+ 		monitor_command(sm, req->arg, now_ms);
+ 		return;
+@@ -12708,6 +12792,12 @@ void radio_sm_tick(radio_sm_t *sm, uint32_t now_ms)
+ {
+ #if CONFIG_MONITOR_SCAN
+ 	if (sm->monitor_session.owns_rx) {
++#if CONFIG_BAND_SCOPE
++		if (sm->scope_on) {
++			scope_tick(sm, now_ms);
++			return;
++		}
++#endif
+ 		monitor_tick(sm, now_ms);
+ 		return;
+ 	}
+diff --git a/core/radio/radio_sm.h b/core/radio/radio_sm.h
+index aa065cb..cd37d5e 100644
+--- a/core/radio/radio_sm.h
++++ b/core/radio/radio_sm.h
+@@ -222,6 +222,7 @@ typedef enum {
+ #if CONFIG_MONITOR_SCAN
+ 	RREQ_MONITOR_SCAN_START,	// radio task copies the queued configuration
+ 	RREQ_MONITOR_SCAN,	// arg: RADIO_MONITOR_*
++	RREQ_SCOPE,		// Capsule band scope: arg lo_hz (0: stop), arg2 step_hz | n << 24 (stop: the VFO's new frequency)
+ #endif
+ 	RREQ_MONITOR_TOGGLE,	// FM latch: arg 1 from a held Monitor key, 0 from an ordinary press/hold
+ } radio_req_type_t;
+@@ -324,6 +325,9 @@ typedef struct {
+ 	radio_view_t view;
+ #if CONFIG_MONITOR_SCAN
+ 	struct mc_session monitor_session;
++#if CONFIG_BAND_SCOPE
++	bool scope_on;
++#endif
+ 	channel_t monitor_saved_ch;
+ 	uint32_t monitor_probe_ms, monitor_clock;
+ 	uint32_t monitor_hold_clear_ms;
+diff --git a/core/radio/radio_task.c b/core/radio/radio_task.c
+index b256f6e..de04197 100644
+--- a/core/radio/radio_task.c
++++ b/core/radio/radio_task.c
+@@ -140,7 +140,7 @@ static bool send(const radio_req_t *req, TickType_t wait)
+ 	// in the queue and key the restored channel.
+ 	if (board.radio->monitor_tx_blocked != NULL && board.radio->monitor_tx_blocked() &&
+ 	    !(__atomic_load_n(&auto_navigation_enabled, __ATOMIC_ACQUIRE) && radio_auto_navigation(req->type)) &&
+-	    req->type != RREQ_MONITOR_SCAN && req->type != RREQ_SETTINGS &&
++	    req->type != RREQ_MONITOR_SCAN && req->type != RREQ_SETTINGS && !(CONFIG_BAND_SCOPE && req->type == RREQ_SCOPE) &&
+ 	    req->type != RREQ_POWER_OFF && req->type != RREQ_STANDBY)
+ 		return false;
+ #endif
+@@ -886,6 +886,16 @@ bool radio_req_monitor_scan_list(const uint32_t *hz, uint8_t count, uint16_t mas
+ 	return sent;
+ }
+ void radio_req_monitor_scan(uint8_t cmd) { post(RREQ_MONITOR_SCAN, cmd, pdMS_TO_TICKS(50)); }
++#if CONFIG_BAND_SCOPE
++bool radio_req_scope(uint32_t lo_hz, uint32_t step_hz, uint8_t n, uint32_t tune_hz)
++{
++	if (requests == NULL || n > RADIO_SCOPE_BINS || (n != 0 && (step_hz < 2500u || step_hz >= (1u << 24) || lo_hz == 0)))
++		return false;
++	radio_req_t req = { .type = RREQ_SCOPE, .arg = n ? (int32_t)lo_hz : 0,
++			    .arg2 = n ? (step_hz | (uint32_t)n << 24) : tune_hz };
++	return send(&req, pdMS_TO_TICKS(50));
++}
++#endif
+ #endif
+ void radio_req_monitor_held_up(void) { post(RREQ_MONITOR, 2, pdMS_TO_TICKS(50)); }
+ void radio_req_power(int8_t dir) { post(RREQ_POWER, dir, 0); }
 diff --git a/core/settings/settings.c b/core/settings/settings.c
 index fd7ba7f..1dde9d3 100644
 --- a/core/settings/settings.c
@@ -183,7 +424,7 @@ index eb6bc7d..aaf03f9 100644
  #if CONFIG_STUB_ENTRY
  #if !CONFIG_DEBUGLINK
 diff --git a/core/ui/custom_ui.inc b/core/ui/custom_ui.inc
-index edd7495..8d339d9 100644
+index edd7495..1d2dce0 100644
 --- a/core/ui/custom_ui.inc
 +++ b/core/ui/custom_ui.inc
 @@ -14,7 +14,7 @@
@@ -195,21 +436,40 @@ index edd7495..8d339d9 100644
  #define CU_ONCOL	RGB565(35, 35, 31)	// text on green and amber, in both palettes
  // The two palettes (Custom: charcoal bubbles, tan text; Custom Tan: the same with the two swapped), set by cu_pal()
  #define CU_BOX		cu_p.box	// bubble
-@@ -44,11 +44,12 @@ static bool custom_ui_enabled(void)
+@@ -44,11 +44,31 @@ static bool custom_ui_enabled(void)
  	return ui_style >= UI_STYLE_CUSTOM && ui_style_available();
  }
  
 -static struct { color_t box, tan, ink, dim, line, sel, edit, heard, tag, tag_line, tag_ink, rx, rxink, tx, sel_line, box_line; } cu_p;
 +static struct { color_t bg, box, tan, ink, dim, line, sel, edit, heard, tag, tag_line, tag_ink, rx, rxink, tx, sel_line, box_line; } cu_p;
++
++// Drive Night / Drive Day: the in-car dashboard's accent colours, given to parts that are otherwise the text colour
++// (list numbers, the quick tiles' names, the zone and mode, the key words, the talkgroups heard); NULL other styles.
++// Blue, green, orange, pink, purple, teal, yellow, red
++static const color_t cu_drive_night[8] = { RGB565(10, 132, 255), RGB565(48, 209, 88), RGB565(255, 159, 10),
++	RGB565(255, 55, 95), RGB565(191, 90, 242), RGB565(100, 210, 255), RGB565(255, 214, 10), RGB565(255, 69, 58) };
++static const color_t cu_drive_day[8] = { RGB565(0, 122, 255), RGB565(40, 170, 75), RGB565(240, 135, 0),
++	RGB565(255, 45, 85), RGB565(175, 82, 222), RGB565(10, 150, 210), RGB565(210, 160, 0), RGB565(255, 59, 48) };
++static const color_t *cu_acc;
++#define CU_ACC(i, other)	(cu_acc != NULL ? cu_acc[(i) & 7] : (other))
++enum { CU_A_BLUE, CU_A_GREEN, CU_A_ORANGE, CU_A_PINK, CU_A_PURPLE, CU_A_TEAL, CU_A_YELLOW, CU_A_RED };
++// Rows and tiles take turns through four of them: the panel shows 16 colours at a time (GFX_INDEXED), and the text
++// edges need some of those
++static color_t cu_acc_turn(unsigned i)
++{
++	static const uint8_t turn[4] = { CU_A_GREEN, CU_A_ORANGE, CU_A_BLUE, CU_A_TEAL };
++	return cu_acc[turn[i & 3u]];
++}
  
  static void cu_pal(void)
  {
++	cu_acc = NULL;
  	// Custom: charcoal bubbles, tan text and selection. Tan, Olive, Navy and Dark change some of these roles.
 +	cu_p.bg = RGB565(0, 0, 0);
  	cu_p.box = RGB565(58, 58, 57);
  	cu_p.tan = RGB565(201, 191, 159);
  	cu_p.ink = RGB565(35, 35, 31);
-@@ -148,6 +149,39 @@ static void cu_pal(void)
+@@ -148,6 +168,43 @@ static void cu_pal(void)
  		cu_p.line = RGB565(100, 20, 16);
  		cu_p.tx = CU_WHITE;
  		break;
@@ -222,34 +482,38 @@ index edd7495..8d339d9 100644
 +		cu_p.line = RGB565(90, 90, 90);
 +		cu_p.rx = RGB565(40, 214, 72);	// a call is green: the caller, the signal bars, the RX tag
 +		break;				// a transmission stays red (cu_p.tx): its word, the meter, the TX tag
-+	case UI_STYLE_CUSTOM_DRIVE_DARK:	// in-car dashboard colours: dark gray tiles on black, white text, blue selection
-+		cu_p.box = RGB565(44, 44, 46);
-+		cu_p.tan = cu_p.heard = cu_p.tag_line = cu_p.tag_ink = CU_WHITE;
-+		cu_p.ink = CU_WHITE;
-+		cu_p.sel = RGB565(10, 132, 255);
-+		cu_p.dim = RGB565(142, 142, 147);
-+		cu_p.line = RGB565(84, 84, 88);
-+		cu_p.edit = RGB565(255, 159, 10);
-+		cu_p.rx = RGB565(48, 209, 88);
-+		cu_p.tx = RGB565(255, 69, 58);
++	case UI_STYLE_CUSTOM_DRIVE_DARK:	// Drive Night: graphite tiles on black, white text, the dashboard's colours
++		cu_acc = cu_drive_night;
++		cu_p.box = RGB565(38, 38, 42);
++		cu_p.tan = cu_p.heard = CU_WHITE;
++		cu_p.ink = cu_p.tag_ink = CU_WHITE;
++		cu_p.sel = cu_p.tag = cu_drive_night[CU_A_BLUE];
++		cu_p.tag_line = cu_drive_night[CU_A_BLUE];
++		cu_p.dim = RGB565(152, 152, 160);
++		cu_p.line = RGB565(78, 78, 84);
++		cu_p.edit = cu_drive_night[CU_A_ORANGE];
++		cu_p.rx = cu_drive_night[CU_A_GREEN];
++		cu_p.rxink = RGB565(8, 8, 10);
++		cu_p.tx = cu_drive_night[CU_A_RED];
 +		break;
-+	case UI_STYLE_CUSTOM_DRIVE_LIGHT:	// the same on a light screen: white tiles with a hairline, near-black text
-+		cu_p.bg = RGB565(242, 242, 247);
-+		cu_p.box = cu_p.tag = CU_WHITE;
-+		cu_p.box_line = RGB565(209, 209, 214);
-+		cu_p.tan = cu_p.heard = cu_p.tag_line = cu_p.tag_ink = RGB565(17, 17, 20);
-+		cu_p.ink = cu_p.rxink = CU_WHITE;
-+		cu_p.sel = RGB565(0, 122, 255);
-+		cu_p.dim = RGB565(110, 110, 115);
-+		cu_p.line = RGB565(199, 199, 204);
-+		cu_p.edit = RGB565(255, 149, 0);
-+		cu_p.rx = RGB565(40, 180, 80);
-+		cu_p.tx = RGB565(255, 59, 48);
++	case UI_STYLE_CUSTOM_DRIVE_LIGHT:	// Drive Day: white tiles on a pale gray screen, near-black text, the same colours
++		cu_acc = cu_drive_day;
++		cu_p.bg = RGB565(236, 236, 242);
++		cu_p.box = CU_WHITE;
++		cu_p.box_line = RGB565(214, 214, 222);
++		cu_p.tan = cu_p.heard = RGB565(20, 20, 24);
++		cu_p.ink = cu_p.rxink = cu_p.tag_ink = CU_WHITE;
++		cu_p.sel = cu_p.tag = cu_p.tag_line = cu_drive_day[CU_A_BLUE];
++		cu_p.dim = RGB565(108, 108, 116);
++		cu_p.line = RGB565(200, 200, 208);
++		cu_p.edit = cu_drive_day[CU_A_ORANGE];
++		cu_p.rx = cu_drive_day[CU_A_GREEN];
++		cu_p.tx = cu_drive_day[CU_A_RED];
 +		break;
  	case UI_STYLE_CUSTOM_GREEN:	// green bubbles, white text and selection; a call turns black, a transmission white
  		cu_p.box = CU_GREEN;
  		cu_p.tan = CU_WHITE;
-@@ -223,7 +257,7 @@ static void cu_bubble_outline(int x, int y, int w, int h, int r, int t, color_t
+@@ -223,7 +280,7 @@ static void cu_bubble_outline(int x, int y, int w, int h, int r, int t, color_t
  	cu_bubble_fill(x + t, y + t, w - 2 * t, h - 2 * t, r > t ? r - t : 1, inner);
  }
  
@@ -258,7 +522,7 @@ index edd7495..8d339d9 100644
  static void cu_bubble(int x, int y, int w, int h, int r, color_t c)
  {
  	if (c == cu_p.box && cu_p.box_line != 0)
-@@ -241,11 +275,21 @@ static void cu_bubble_sel(int x, int y, int w, int h, int r, color_t bg)
+@@ -241,11 +298,21 @@ static void cu_bubble_sel(int x, int y, int w, int h, int r, color_t bg)
  		cu_bubble(x, y, w, h, r, bg);
  }
  
@@ -282,7 +546,25 @@ index edd7495..8d339d9 100644
  	out[i] = 0;
  }
  
-@@ -574,7 +618,7 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
+@@ -547,7 +614,7 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
+ 		bool warn = s->battery_pct <= low;
+ 		cu_text(f, rx - tw, cy, pct, warn ? CU_AMBER : CU_TAN, CU_LEFT, 999);
+ 		rx -= tw + 8 + 32;	// a gap, then the battery with its nub
+-		cu_battery(rx, cy, s->battery_pct, warn ? CU_AMBER : CU_TAN);
++		cu_battery(rx, cy, s->battery_pct, warn ? CU_AMBER : CU_ACC(CU_A_GREEN, CU_TAN));
+ 		rx -= 10;
+ 	}
+ 	rx -= 18;
+@@ -565,7 +632,7 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
+ 		mw = "FM";
+ 	// The mode comes first and always shows (shrunk to what is left); the GPS pin and the tags take what remains
+ 	if (x + 8 < room_end)
+-		x += cu_text(f, x, cy, mw, CU_TAN, CU_LEFT, room_end - x) + 8;
++		x += cu_text(f, x, cy, mw, CU_ACC(CU_A_TEAL, CU_TAN), CU_LEFT, room_end - x) + 8;
+ 	if (s->gps_status != UI_GPS_OFF && x + 16 <= room_end) {
+ 		cu_pin(x, cy, s->gps_status == UI_GPS_FIX ? CU_TAN : CU_LINE);
+ 		x += 18;
+@@ -574,7 +641,7 @@ static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t s
  	char tag[8];
  	sbuf_t tb;
  	if (s->locked) {
@@ -291,16 +573,22 @@ index edd7495..8d339d9 100644
  		if (x + cu_tw(tn, t) <= room_end)
  			x += cu_text(tn, x, cy, t, CU_AMBER, CU_LEFT, 999) + 6;
  	}
-@@ -613,7 +657,7 @@ static void cu_bar(const ui_state_t *s, const char *left, const char *mid, const
- 	int lw = cu_text(big, 14, cy, left, CU_TAN, CU_LEFT, w / 3);
- 	int rw = cu_text(big, w - 14, cy, right, CU_TAN, CU_RIGHT, w / 3);
+@@ -610,10 +677,11 @@ static void cu_bar(const ui_state_t *s, const char *left, const char *mid, const
+ 		return;
+ 	}
+ 	cu_bubble(CU_STRIP_X_PAD, y, w - 2 * CU_STRIP_X_PAD, CU_BAR_H, 9, CU_BOX);
+-	int lw = cu_text(big, 14, cy, left, CU_TAN, CU_LEFT, w / 3);
+-	int rw = cu_text(big, w - 14, cy, right, CU_TAN, CU_RIGHT, w / 3);
++	int lw = cu_text(big, 14, cy, left, CU_ACC(CU_A_BLUE, CU_TAN), CU_LEFT, w / 3);
++	int rw = cu_text(big, w - 14, cy, right, CU_ACC(CU_A_BLUE, CU_TAN), CU_RIGHT, w / 3);
  	if (mid != NULL && mid[0])
 -		cu_text(ui_layout.tiny, w / 2, cy, mid, CU_TAN, CU_CENTER, w - 2 * 14 - lw - rw - 12);
-+		cu_text(ui_layout.tiny, (14 + lw + w - 14 - rw) / 2, cy, mid, CU_TAN, CU_CENTER, w - 2 * 14 - lw - rw - 12);
++		cu_text(ui_layout.tiny, (14 + lw + w - 14 - rw) / 2, cy, mid, cu_acc ? CU_DIM : CU_TAN, CU_CENTER,
++			w - 2 * 14 - lw - rw - 12);
  }
  
  // ---- Home -----------------------------------------------------------------------------------------------------
-@@ -623,15 +667,15 @@ static const char *cu_tx_word(const radio_view_t *v)
+@@ -623,15 +691,15 @@ static const char *cu_tx_word(const radio_view_t *v)
  #if CONFIG_DMR
  	if (v->ch.mode == RADIO_MODE_DMR) {
  		switch (v->dmr.state) {
@@ -322,7 +610,7 @@ index edd7495..8d339d9 100644
  }
  
  #if CONFIG_DUAL_WATCH
-@@ -712,7 +756,10 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
+@@ -712,7 +780,10 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
  	cu_strip(v, s, v->state, NULL);
  	cu_dual_pane(v, s, 0, top, ph);
  	cu_dual_pane(v, s, 1, top + ph + CU_GAP, ph);
@@ -334,7 +622,7 @@ index edd7495..8d339d9 100644
  	ui_draw_banner(s);
  	return true;
  }
-@@ -764,10 +811,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
+@@ -764,10 +835,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
  	else if (sec >= 60u) { n = sec / 60u; unit = 'm'; }
  	sbuf_t b;
  	sb_init(&b, out, cap);
@@ -351,7 +639,16 @@ index edd7495..8d339d9 100644
  }
  
  // The rows under the main bubble: the last calls heard, newest first. Where the radio keeps no list (an air mode) the
-@@ -813,6 +866,19 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
+@@ -806,13 +883,26 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
+ 			cu_age(aged, sizeof aged, s->now_ms - r->ms, true);
+ 			// the age gives up its "AGO" before it runs into the talkgroup
+ 			const char *shown = col2 + cu_tw(f, mid) + 8 + cu_tw(f, aged) <= ax ? aged : age;
+-			cu_text(f, ax, cy, shown, hc, CU_RIGHT, w / 3);
++			cu_text(f, ax, cy, shown, cu_acc ? CU_DIM : hc, CU_RIGHT, w / 3);
+ 			cu_text(f, 6, cy, up, hc, CU_LEFT, col2 - 10);
+-			cu_text(f, col2, cy, mid, hc, CU_LEFT, ax - col2 - cu_tw(f, shown) - 6);
++			cu_text(f, col2, cy, mid, CU_ACC(CU_A_TEAL, hc), CU_LEFT, ax - col2 - cu_tw(f, shown) - 6);
+ 			n++;
  		}
  		return;
  	}
@@ -371,7 +668,7 @@ index edd7495..8d339d9 100644
  #if CONFIG_UI_KAWAII && (CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_M17 || CONFIG_DSTAR)
  	int idx = classic_air_index(v);
  	if (idx >= 0) {
-@@ -858,6 +924,123 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
+@@ -858,6 +948,123 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
  	return true;
  }
  
@@ -495,7 +792,7 @@ index edd7495..8d339d9 100644
  // The entry points are not inlined: merged into ui_draw_home, ui_draw_list and ui_draw_quick they grew those frames
  // and the UI task's stack check (tools/stack_check.py) came out 32 bytes over
  static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_state_t *s)
-@@ -942,6 +1125,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -942,6 +1149,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  			}
  		}
  		rx = receiving;
@@ -510,7 +807,18 @@ index edd7495..8d339d9 100644
  	}
  	(void)caller;
  
-@@ -981,6 +1172,8 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -954,8 +1169,8 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+ 	int mx = CU_STRIP_X_PAD, cx = w / 2, inner = mw - 24;
+ 	cu_bubble(mx, my, mw, mh, 10, CU_BOX);
+ 	{	// The zone, and the channel's mode at the right of the same line
+-		int mwid = cu_text(L->tiny, mx + mw - 12, my + 10, mode_word(v), CU_TAN, CU_RIGHT, inner / 3);
+-		cu_text(L->tiny, cx, my + 10, v->vfo ? "VFO" : s->home_no_zone ? "" : v->zone_name, CU_TAN, CU_CENTER,
++		int mwid = cu_text(L->tiny, mx + mw - 12, my + 10, mode_word(v), CU_ACC(CU_A_ORANGE, CU_TAN), CU_RIGHT, inner / 3);
++		cu_text(L->tiny, cx, my + 10, v->vfo ? "VFO" : s->home_no_zone ? "" : v->zone_name, CU_ACC(CU_A_TEAL, CU_TAN), CU_CENTER,
+ 			inner - 2 * (mwid + 8));
+ 	}
+ 
+@@ -981,13 +1196,15 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  
  	int sq_y = my + mh - 16;
  	if (tx && !data) {
@@ -518,8 +826,23 @@ index edd7495..8d339d9 100644
 +			cu_tx_ring(v, mx, my, mw, mh, 10);
  		cu_text_px(40, cx, my + 48, cu_tx_word(v), CU_TXC, CU_CENTER, inner);
  		cu_text(L->small, cx, my + 88, l1, CU_TAN, CU_CENTER, inner);
- 		cu_text(L->small, cx, my + 118, fl, CU_TAN, CU_CENTER, inner);
-@@ -1028,7 +1221,10 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+-		cu_text(L->small, cx, my + 118, fl, CU_TAN, CU_CENTER, inner);
++		cu_text(L->small, cx, my + 118, fl, cu_acc ? CU_DIM : CU_TAN, CU_CENTER, inner);
+ 		cu_meter(cx - CU_METER_W / 2, sq_y, 5, CU_TXC, CU_DIM);
+ 	} else if (data) {
+ 		cu_text_px(40, cx, my + 48, TR(STATE_SENDING, "SENDING"), CU_TXC, CU_CENTER, inner);
+-		cu_text(L->small, cx, my + 118, fl, CU_TAN, CU_CENTER, inner);
++		cu_text(L->small, cx, my + 118, fl, cu_acc ? CU_DIM : CU_TAN, CU_CENTER, inner);
+ 		cu_meter(cx - CU_METER_W / 2, sq_y, 5, CU_TXC, CU_DIM);
+ 	} else if (rx && call[0]) {
+ 		// A call: the caller large, then who, then the talkgroup
+@@ -1023,12 +1240,15 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+ 	} else {
+ 		cu_text_px(40, cx, my + 48, up, rx ? CU_RXC : CU_TAN, CU_CENTER, inner);
+ 		cu_text(L->small, cx, my + 88, l1, CU_TAN, CU_CENTER, inner);
+-		cu_text(L->small, cx, my + 118, fl, CU_TAN, CU_CENTER, inner);
++		cu_text(L->small, cx, my + 118, fl, cu_acc ? CU_DIM : CU_TAN, CU_CENTER, inner);
+ 		cu_meter(cx - CU_METER_W / 2, sq_y,
  			 receiving ? cu_rssi_segments(v->rssi_dbm, true) : 0, CU_RXC, CU_DIM);
  	}
  	cu_heard(v, s, heard_y, heard_rows);
@@ -531,7 +854,30 @@ index edd7495..8d339d9 100644
  	ui_draw_banner(s);
  	return true;
  }
-@@ -1106,7 +1302,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+@@ -1079,7 +1299,12 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+ 		static char label[56], val[48], text[64];
+ 		sbuf_t b;
+ 		sb_init(&b, text, sizeof text);
+-		if (it.num) {
++		int lx = CU_STRIP_X_PAD + 12;
++		if (it.num && cu_acc != NULL) {
++			// Drive: the row's number in its own dashboard colour (white on the picked row)
++			char num[2] = { (char)it.num, 0 };
++			lx += cu_text_px(31, lx, y + rowh / 2, num, focus ? fg : cu_acc_turn((unsigned)(it.num - '1')), CU_LEFT, 40) + 12;
++		} else if (it.num) {
+ 			sb_chr(&b, it.num);
+ 			sb_str(&b, "  ");
+ 		}
+@@ -1098,7 +1323,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+ 		if (val[0]) {
+ 			vw = cu_text_px(22, w - CU_STRIP_X_PAD - 14, y + rowh / 2, val, vfg, CU_RIGHT, avail / 2) + 10;
+ 		}
+-		cu_text_px(31, CU_STRIP_X_PAD + 12, y + rowh / 2, label, fg, CU_LEFT, avail - vw);
++		cu_text_px(31, lx, y + rowh / 2, label, fg, CU_LEFT, avail - vw - (lx - CU_STRIP_X_PAD - 12));
+ 	}
+ 
+ 	const char *title = l->name != NULL ? l->name : l->prefix;
+@@ -1106,7 +1331,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
  	tt[0] = 0;
  	if (title != NULL)
  		cu_upper(tt, sizeof tt, title);
@@ -540,7 +886,16 @@ index edd7495..8d339d9 100644
  	int cy = h - CU_BAR_H - CU_STRIP_Y + CU_BAR_H / 2;
  	if (first > 0)
  		for (int k = 0; k < 7; k++)
-@@ -1160,7 +1356,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
+@@ -1147,7 +1372,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
+ 		sb_chr(&b, ' ');
+ 		sb_str(&b, label + 1);
+ 		cu_upper(up, sizeof up, name);
+-		cu_text(L->tiny, x + tw / 2, y + 16, up, fg, CU_CENTER, tw - 8);
++		cu_text(L->tiny, x + tw / 2, y + 16, up, focus || !ok || cu_acc == NULL ? fg : cu_acc_turn((unsigned)i), CU_CENTER, tw - 8);
+ 		if (edit) {
+ 			sb_init(&b, shown, sizeof shown);
+ 			sb_chr(&b, '<');
+@@ -1160,7 +1385,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
  		cu_upper(vup, sizeof vup, shown);
  		cu_text_px(40, x + tw / 2, y + th - th * 2 / 5, vup, fg, CU_CENTER, tw - 2);
  	}
@@ -1207,7 +1562,7 @@ index 7c74eec..e7cb110 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index d057f4b..8443972 100644
+index d057f4b..d2a7060 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
 @@ -112,14 +112,16 @@ void item_num_set(ui_item_t *it, uint16_t n)
@@ -1891,7 +2246,178 @@ index d057f4b..8443972 100644
  // ======================= One channel's settings, edited in place (ui.md 2.1) =======================
  // Without CONFIG_CHANNEL_EDIT the rows are read only and OK goes to the channel
  
-@@ -9019,7 +9631,7 @@ static const ui_scr_def_t tone_scan_screen = {
+@@ -7915,7 +8527,7 @@ static bool mixed_rx_start(void)
+ // Internal tool IDs stay independent of the shortcuts assigned to visible rows.
+ enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_BATTERY, T_ZONE_OFFER,
+        T_ZONE_SCAN, T_RX_EXT, T_VFO_SCAN_LOW, T_VFO_SCAN_HIGH, T_TONE_SCAN, T_RSSI_GRAPH, T_MONITOR_SCAN, T_CW,
+-       T_SATELLITE, T_NXDN_CHMAP, T_COUNT };
++       T_SATELLITE, T_NXDN_CHMAP, T_SCOPE, T_COUNT };
+ 
+ // Defined with the generic settings groups below; appended to Tools so every existing tool keeps its number
+ #if CONFIG_SCAN && CONFIG_UI_SETTINGS
+@@ -7935,6 +8547,8 @@ static bool tool_shown(uint16_t i)
+ 	}
+ 	if (i == T_SATELLITE)
+ 		return CONFIG_SATELLITE_TLE;
++	if (i == T_SCOPE)
++		return CONFIG_BAND_SCOPE;
+ 	if (i == T_HOTSPOT || i == T_USB_NET || i == T_SFR)
+ 		return false;
+ 	if (i == T_RSSI_GRAPH)
+@@ -8023,6 +8637,9 @@ static void tools_item(uint16_t row, ui_item_t *it)
+ #endif
+ #if UI_CHMAP
+ 		[T_NXDN_CHMAP] = TRN(CHMAP_TITLE, "Trunk table"),
++#endif
++#if CONFIG_BAND_SCOPE
++		[T_SCOPE] = TRN(SCOPE_TITLE, "Band scope"),
+ #endif
+ 	};
+ 	uint16_t i = tools_row(row);
+@@ -8181,11 +8798,142 @@ static void tools_select(uint16_t row, bool hold)
+ 	case T_ZONE_OFFER: ui_push(SCR_OFFER, 0); break;
+ #if CONFIG_SATELLITE_TLE
+ 	case T_SATELLITE: ui_push(SCR_SATELLITE_PASSES, 0); break;
++#endif
++#if CONFIG_BAND_SCOPE
++	case T_SCOPE: ui_push(SCR_SCOPE, 0); break;
+ #endif
+ 	default: break;
+ 	}
+ }
+ 
++#if CONFIG_BAND_SCOPE
++// ======================= Capsule band scope =======================
++// Tools > Band scope: the receiver sweeps RADIO_SCOPE_BINS frequencies around the channel's (the radio core's
++// radio_req_scope), the bars show the last level at each, the waterfall below the passes as they come. Up and down
++// move by a quarter of the span, left and right (or 1-4) zoom, OK goes to the strongest in the VFO
++static const uint32_t scope_steps[] = { 5000u, 12500u, 25000u, 100000u };	// per bin: 240 kHz .. 4.8 MHz wide
++static uint8_t scope_wf[UI_SCOPE_WF_ROWS][RADIO_SCOPE_BINS / 2];
++static int8_t scope_hold[RADIO_SCOPE_BINS];
++static struct {
++	uint32_t center;
++	uint32_t asked_ms;
++	uint16_t sweep;
++	uint8_t span, wf_head, wf_rows;
++	bool tuning;	// OK sent the radio to the peak: leave stops nothing more
++} sco;
++
++static void scope_restart(void)
++{
++	uint32_t step = scope_steps[sco.span];
++	uint32_t lo = sco.center - step * (RADIO_SCOPE_BINS / 2);
++	sco.wf_rows = 0;
++	sco.asked_ms = ui_st.now_ms;
++	memset(scope_hold, -128, sizeof scope_hold);
++	sco.sweep = ui_view()->scope.sweep;
++	if (!radio_req_scope(lo, step, RADIO_SCOPE_BINS, 0))
++		ui_toast(TR(SCOPE_BUSY, "Receiver busy: try again"));
++}
++
++static void scope_enter(void)
++{
++	const radio_view_t *v = ui_view();
++	sco.center = v->ch.rx_hz ? v->ch.rx_hz : 146520000u;
++	sco.span = 1;
++	sco.tuning = false;
++	scope_restart();
++}
++
++static void scope_leave(void)
++{
++	if (!sco.tuning)
++		(void)radio_req_scope(0, 0, 0, 0);
++}
++
++static int8_t scope_peak(const radio_view_t *v)
++{
++	int8_t best = -1;
++	for (int i = 0; i < v->scope.n && i < RADIO_SCOPE_BINS; i++)
++		if (v->scope.dbm[i] > -120 && (best < 0 || v->scope.dbm[i] > v->scope.dbm[best]))
++			best = (int8_t)i;
++	return best;
++}
++
++static void scope_draw(void)
++{
++	const radio_view_t *v = ui_view();
++	const radio_scope_view_t *sc = &v->scope;
++	if (sc->on && sc->sweep != sco.sweep) {	// a pass is done: a waterfall row, and the highs decay
++		sco.sweep = sc->sweep;
++		sco.wf_head = (uint8_t)((sco.wf_head + 1u) % UI_SCOPE_WF_ROWS);
++		uint8_t *row = scope_wf[sco.wf_head];
++		for (int i = 0; i < RADIO_SCOPE_BINS; i += 2)
++			row[i / 2] = (uint8_t)(ui_scope_level(sc->dbm[i]) << 4 | ui_scope_level(sc->dbm[i + 1]));
++		if (sco.wf_rows < UI_SCOPE_WF_ROWS)
++			sco.wf_rows++;
++		for (int i = 0; i < RADIO_SCOPE_BINS; i++)
++			if (scope_hold[i] > -127)
++				scope_hold[i] = (int8_t)(scope_hold[i] - 2);
++	}
++	for (int i = 0; i < RADIO_SCOPE_BINS; i++)
++		if (sc->dbm[i] > scope_hold[i])
++			scope_hold[i] = sc->dbm[i];
++	ui_scope_draw_t d = { .wf = (const uint8_t (*)[RADIO_SCOPE_BINS / 2])scope_wf, .wf_head = sco.wf_head,
++			      .wf_rows = sco.wf_rows, .hold = scope_hold, .peak = sc->on ? scope_peak(v) : -1,
++			      .center_hz = sco.center, .step_hz = scope_steps[sco.span] };
++	if (!sc->on && ui_st.now_ms - sco.asked_ms > 1500u)
++		d.status = TR(SCOPE_WAIT, "Waiting for the receiver");
++	ui_draw_scope(v, &d);
++}
++
++static bool scope_key(const input_event_t *ev)
++{
++	if (ev->gesture != GESTURE_PRESS && !(ev->action == ACT_ENC_STEP))
++		return false;
++	uint32_t step = scope_steps[sco.span];
++	switch (ev->action) {
++	case ACT_NAV_UP:
++	case ACT_NAV_DOWN:
++	case ACT_ENC_STEP: {
++		int dir = ev->action == ACT_NAV_UP ? 1 : ev->action == ACT_NAV_DOWN ? -1 : (ev->value > 0 ? 1 : -1);
++		sco.center = (uint32_t)((int32_t)sco.center + dir * (int32_t)(step * (RADIO_SCOPE_BINS / 4)));
++		scope_restart();
++		return true;
++	}
++	case ACT_NAV_LEFT:
++	case ACT_NAV_RIGHT:
++		if (ev->action == ACT_NAV_LEFT ? sco.span == 0 : sco.span + 1u >= sizeof scope_steps / sizeof scope_steps[0])
++			return true;
++		sco.span = (uint8_t)(sco.span + (ev->action == ACT_NAV_LEFT ? -1 : 1));
++		scope_restart();
++		return true;
++	case ACT_SELECT: {
++		const radio_view_t *v = ui_view();
++		int8_t p = scope_peak(v);
++		if (p < 0) {
++			ui_toast(TR(SCOPE_NO_PEAK, "Nothing heard yet"));
++			return true;
++		}
++		uint32_t hz = v->scope.lo_hz + (uint32_t)p * v->scope.step_hz;
++		sco.tuning = radio_req_scope(0, 0, 0, hz);
++		ui_go_home();
++		return true;
++	}
++	default:
++		if (ev->action >= ACT_DIGIT_1 && ev->action <= ACT_DIGIT_4) {
++			sco.span = (uint8_t)(ev->action - ACT_DIGIT_1);
++			scope_restart();
++			return true;
++		}
++		return false;
++	}
++}
++
++static const ui_scr_def_t scope_screen = {
++	.name = "band-scope", .flags = SF_FIELD | SF_NO_STRIP, .prefix = TRN(SCOPE_TITLE, "Band scope"),
++	.draw = scope_draw, .key = scope_key, .enter = scope_enter, .leave = scope_leave,
++};
++#endif
++
+ static const ui_scr_def_t tools_screen = {
+ 	.name = "tools", .flags = SF_LIST | SF_NUMBERED | SF_FIELD | SF_HINT_FN, .prefix = TRN(TITLE_TOOLS, "Tools"),
+ 	.hint_fn = tools_hint,
+@@ -9019,7 +9767,7 @@ static const ui_scr_def_t tone_scan_screen = {
  typedef enum { ST_TOGGLE, ST_LIST, ST_NUMBER, ST_ACTION } set_type_t;
  enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_CRASH, SA_LANGUAGE, SA_HARDWARE, SA_FIXED_POS, SA_DATA_SERVICES,
         SA_BL_TEST, SA_PIN_CHANGE, SA_PIN_REMOVE, SA_PIN_CPS_SETUP, SA_PIN_CPS_ACCESS, SA_READ_PIN_SET, SA_READ_PIN_REMOVE, SA_SAVE_GPS_POS, SA_DSTAR_MESSAGE,
@@ -1900,7 +2426,7 @@ index d057f4b..8443972 100644
  
  typedef struct {
  	tr_id_t name;			// TRN; TR_NONE for a key's row (set_name)
-@@ -9060,7 +9672,8 @@ static const tr_id_t n_backlight[] = { TRX(SET_VALUE_BACKLIGHT_5S_20S, "5s/20s")
+@@ -9060,7 +9808,8 @@ static const tr_id_t n_backlight[] = { TRX(SET_VALUE_BACKLIGHT_5S_20S, "5s/20s")
  #if CONFIG_UI_KAWAII
  static const int16_t v_style[] = { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY, UI_STYLE_CUSTOM, UI_STYLE_CUSTOM_TAN, UI_STYLE_CUSTOM_OLIVE, UI_STYLE_CUSTOM_NAVY, UI_STYLE_CUSTOM_DARK,
  	UI_STYLE_CUSTOM_PURPLE, UI_STYLE_CUSTOM_BLUE, UI_STYLE_CUSTOM_GRAY, UI_STYLE_CUSTOM_GREEN, UI_STYLE_CUSTOM_SKY, UI_STYLE_CUSTOM_RWB, UI_STYLE_CUSTOM_OU,
@@ -1910,14 +2436,14 @@ index d057f4b..8443972 100644
  static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_VALUE_STYLE_CLASSIC, "RadioFoundry"),
  	TRN(SET_VALUE_STYLE_CENTERED, "Centered Home"), TRX(SET_VALUE_STYLE_FACTORY, "Factory Classic"),
  	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
-@@ -9071,7 +9684,36 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
+@@ -9071,7 +9820,36 @@ static const tr_id_t n_style[] = { TRN(SET_VALUE_ACCENT_PINK, "Pink"), TRX(SET_V
  	TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"),
  	TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
 -	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline") };
 +	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline"),
-+	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono"), TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"),
-+	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
++	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono"), TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Night"),
++	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Day") };
 +// Capsule Auto Night Style: Off, or the Bubble style to use from sunset to sunrise (UI_STYLE_* + 1)
 +static const int16_t v_night[] = { 0, UI_STYLE_CUSTOM + 1, UI_STYLE_CUSTOM_TAN + 1, UI_STYLE_CUSTOM_OLIVE + 1,
 +	UI_STYLE_CUSTOM_NAVY + 1, UI_STYLE_CUSTOM_DARK + 1, UI_STYLE_CUSTOM_PURPLE + 1, UI_STYLE_CUSTOM_BLUE + 1,
@@ -1932,8 +2458,8 @@ index d057f4b..8443972 100644
 +	TRX(SET_VALUE_STYLE_CUSTOM_GREEN, "Green"), TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"), TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline"),
-+	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono"), TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"),
-+	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
++	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono"), TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Night"),
++	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Day") };
 +// Capsule zone styles: Same (the Visual style), or this zone's own (UI_STYLE_* + 1, the values of v_night)
 +static const tr_id_t n_zone_style[] = { TRN(SET_VALUE_ZONE_STYLE_SAME, "Same"),
 +	TRX(SET_VALUE_STYLE_CUSTOM, "Charcoal"), TRX(SET_VALUE_STYLE_CUSTOM_TAN, "Tan"),
@@ -1943,12 +2469,12 @@ index d057f4b..8443972 100644
 +	TRX(SET_VALUE_STYLE_CUSTOM_GREEN, "Green"), TRX(SET_VALUE_STYLE_CUSTOM_SKY, "Light Blue"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_RWB, "Red White Blue"), TRX(SET_VALUE_STYLE_CUSTOM_OU, "Oklahoma"),
 +	TRX(SET_VALUE_STYLE_CUSTOM_MATRIX, "Matrix"), TRX(SET_VALUE_STYLE_CUSTOM_REDLINE, "Redline"),
-+	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono"), TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Dark"),
-+	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Light") };
++	TRX(SET_VALUE_STYLE_CUSTOM_MONO, "Mono"), TRX(SET_VALUE_STYLE_DRIVE_DARK, "Drive Night"),
++	TRX(SET_VALUE_STYLE_DRIVE_LIGHT, "Drive Day") };
  #endif
  static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
  	UI_THEME_BLACK_ORANGE };
-@@ -9392,6 +10034,14 @@ static const set_item_t s_display[] = {
+@@ -9392,6 +10170,14 @@ static const set_item_t s_display[] = {
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home estilo", UI_SET_CLASSIC_STYLE,
  		v_style, n_style),
@@ -1963,7 +2489,7 @@ index d057f4b..8443972 100644
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
  	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
-@@ -9592,6 +10242,7 @@ static const set_item_t s_keys[] = {
+@@ -9592,6 +10378,7 @@ static const set_item_t s_keys[] = {
  };
  static const set_item_t s_my_radio[] = {
  	ACTION(TRN(SET_ROW_DMR_ID_NAME_SPLASH, "DMR ID, name, splash"), "callsign boot inicio arranque", SA_MY_RADIO),
@@ -1971,7 +2497,7 @@ index d057f4b..8443972 100644
  #if CONFIG_STARTUP_PIN
  	ACTION(TRN(PIN_MENU_CHANGE, "Set or change startup PIN"), "password security", SA_PIN_CHANGE),
  	ACTION(TRN(PIN_MENU_REMOVE, "Remove startup PIN"), "password security", SA_PIN_REMOVE),
-@@ -10226,6 +10877,14 @@ static void group_select(uint16_t i, bool hold)
+@@ -10226,6 +11013,14 @@ static void group_select(uint16_t i, bool hold)
  		case SA_DIAG: ui_push(SCR_DIAG, 0); break;
  #endif
  		case SA_FIRMWARE: ui_push(SCR_ABOUT, 0); break;
@@ -1986,7 +2512,7 @@ index d057f4b..8443972 100644
  		case SA_CODEPLUG: ui_push(SCR_INFO, INFO_CODEPLUG); break;
  		case SA_MY_RADIO: ui_push(SCR_DMR_ID, 0); break;
  #if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
-@@ -10243,6 +10902,7 @@ static void group_select(uint16_t i, bool hold)
+@@ -10243,6 +11038,7 @@ static void group_select(uint16_t i, bool hold)
  		case SA_PIN_CPS_SETUP: ui_pin_menu(UI_PIN_PROGRAMMING_SETUP); break;
  		case SA_PIN_CPS_ACCESS: ui_pin_menu(UI_PIN_PROGRAMMING_ACCESS); break;
  #endif
@@ -1994,7 +2520,7 @@ index d057f4b..8443972 100644
  		case SA_RESET: ui_push(SCR_CONFIRM, 0); break;
  		case SA_LANGUAGE: ui_push(SCR_LANGUAGE, 0); break;
  #if CONFIG_DMR_PRIVACY && CONFIG_CHANNEL_EDIT
-@@ -11043,6 +11703,11 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+@@ -11043,6 +11839,14 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
  	[SCR_MESSAGES] = &messages_screen, [SCR_MESSAGE] = &message_screen, [SCR_COMPOSE] = &compose_screen,
  	[SCR_MESSAGE_READ] = &message_read_screen,
  	[SCR_RECENT] = &recent_screen, [SCR_ZONES] = &channels_screen, [SCR_ZONE] = &zone_screen,
@@ -2002,18 +2528,22 @@ index d057f4b..8443972 100644
 +	[SCR_FAVORITES] = &favorites_screen,
 +#endif
 +	[SCR_BUDDY_ADD] = &buddy_add_screen, [SCR_BUDDIES] = &buddies_screen, [SCR_RESTRICT_PIN] = &restrict_pin_screen,
++#if CONFIG_BAND_SCOPE
++	[SCR_SCOPE] = &scope_screen,
++#endif
 +	[SCR_LOGBOOK] = &logbook_screen, [SCR_LOGBOOK_ENTRY] = &logbook_entry_screen, [SCR_BUSY_TGS] = &busy_screen,
  	#if CONFIG_MONITOR_SCAN
  	[SCR_AUTO_SITE] = &auto_site_screen,
  #endif
 diff --git a/core/ui/ui_nav.h b/core/ui/ui_nav.h
-index 81073bd..6666f72 100644
+index 81073bd..8116374 100644
 --- a/core/ui/ui_nav.h
 +++ b/core/ui/ui_nav.h
-@@ -85,6 +85,15 @@ typedef enum {
+@@ -84,6 +84,18 @@ typedef enum {
+ #endif
  #if CONFIG_MONITOR_SCAN
  	SCR_AUTO_SITE,
- #endif
++#endif
 +	SCR_LOGBOOK,			// Capsule Logbook (hub 3): every digital call heard, all modes
 +	SCR_LOGBOOK_ENTRY,		// one Logbook entry's details (arg: its index)
 +	SCR_BUSY_TGS,			// Logbook, Busiest talkgroups: the last hour's DMR group calls by talkgroup
@@ -2023,10 +2553,21 @@ index 81073bd..6666f72 100644
 +	SCR_BUDDY_ADD,			// Capsule: # on Home with a caller heard: add or remove them as a buddy, or their actions
 +	SCR_BUDDIES,			// Capsule Buddies (Logbook row 0): the list, hold OK removes
 +	SCR_RESTRICT_PIN,		// Capsule Restricted Mode's PIN (arg 0: a new one, turning it on; 1: unlock)
++#if CONFIG_BAND_SCOPE
++	SCR_SCOPE,			// Capsule band scope (Tools): the spectrum around a frequency and its waterfall
+ #endif
  	SCR_COUNT
  } ui_scr_t;
- 
-@@ -208,6 +217,9 @@ void ui_scan_toggle(void);
+@@ -153,7 +165,7 @@ typedef struct {
+ 	bool (*key)(const input_event_t *ev);		// screen keys before the list's own (true: used)
+ 	void (*draw)(void);				// own drawing instead of the list
+ 	void (*enter)(void);				// on push
+-#if CONFIG_BACKLIGHT_TEST || CONFIG_TONE_SCAN || CONFIG_MONITOR_SCAN || CONFIG_CW || CONFIG_SATELLITE_TLE
++#if CONFIG_BACKLIGHT_TEST || CONFIG_TONE_SCAN || CONFIG_MONITOR_SCAN || CONFIG_CW || CONFIG_SATELLITE_TLE || CONFIG_BAND_SCOPE
+ 	void (*leave)(void);				// on leaving the stack (BACK, Home, replaced)
+ #endif
+ 	const ui_filter_def_t *filter;			// SF_FILTER: the rows before filtering (NULL: not a filtered list)
+@@ -208,6 +220,9 @@ void ui_scan_toggle(void);
  void ui_scan_actions(void);
  // Actions for the last caller (CONTEXT on Home), or a toast when there is none
  void ui_open_caller_actions(void);
@@ -2036,7 +2577,7 @@ index 81073bd..6666f72 100644
  // A list row's number key ('1'..'9', '0')
  void item_num_set(ui_item_t *it, uint16_t n);
  
-@@ -262,6 +274,24 @@ void ui_open_dmr_dial(const char *digits);
+@@ -262,6 +277,24 @@ void ui_open_dmr_dial(const char *digits);
  #endif
  const char *ui_find_query(void);
  
@@ -2062,24 +2603,202 @@ index 81073bd..6666f72 100644
  #define UI_RECENT_MAX	12
  typedef struct {
 diff --git a/core/ui/ui_screens.c b/core/ui/ui_screens.c
-index 8185181..71ff335 100644
+index 8185181..a675c5b 100644
 --- a/core/ui/ui_screens.c
 +++ b/core/ui/ui_screens.c
-@@ -63,6 +63,10 @@ static void custom_palette(void);
+@@ -63,6 +63,14 @@ static void custom_palette(void);
  static bool cu_home(const radio_view_t *v, const ui_state_t *s);
  static bool cu_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l);
  static bool cu_quick(const radio_view_t *v, const ui_state_t *s);
 +static bool cu_buddy_card(const ui_state_t *s);
++static void cu_bubble(int x, int y, int w, int h, int r, color_t c);
++static void cu_strip(const radio_view_t *v, const ui_state_t *s, radio_state_t st, const char *mode);
++static void cu_bar(const ui_state_t *s, const char *left, const char *mid, const char *right);
++static int cu_text_px(int px, int x, int cy, const char *s, color_t c, int align, int max_w);
 +static bool cu_pin4(const ui_state_t *s, const char *title, const char *prompt, int typed, const char *status,
 +	const char *foot);
 +
  #if CONFIG_DUAL_WATCH
  static bool cu_home_dual(const radio_view_t *v, const ui_state_t *s);
  #endif
-@@ -179,6 +183,34 @@ static void kawaii_boot(const char *board_name, const char *version, const char
+@@ -179,6 +187,208 @@ static void kawaii_boot(const char *board_name, const char *version, const char
  #define kawaii() false
  #define centered_home() false
  #endif
++#if CONFIG_BAND_SCOPE
++// ---- Capsule band scope ----
++// Seven levels from the noise floor up: none, then navy, blue, cyan, green, yellow, red. The waterfall and the bars
++// share them, the same in every style (the panel shows 16 colours at once: they leave room for the style's own)
++static const color_t scope_col[7] = { 0, RGB565(24, 36, 120), RGB565(0, 96, 255), RGB565(0, 200, 230),
++	RGB565(40, 220, 90), RGB565(255, 214, 0), RGB565(255, 60, 40) };
++
++uint8_t ui_scope_level(int8_t dbm)
++{
++	if (dbm <= -127)
++		return 0;
++	int l = (dbm + 128) / 9;	// -119 1, -110 2, ... -74 6
++	return (uint8_t)(l < 0 ? 0 : l > 6 ? 6 : l);
++}
++
++static void scope_box(int x, int y, int w, int h)
++{
++#if CONFIG_UI_KAWAII
++	if (custom_ui_enabled()) {
++		cu_bubble(x, y, w, h, 10, ui_col.idle);
++		return;
++	}
++#endif
++	gfx_round_fill(x, y, w, h, ui_col.hint_bg);
++}
++
++// Text centred on cy: the custom styles' own face at px pixels, else the layout's font f (align 0 left, 1 centre,
++// 2 right of x)
++static int scope_text(bool custom, int px, const font_t *f, int x, int cy, const char *t, color_t c, int align)
++{
++#if CONFIG_UI_KAWAII
++	if (custom)
++		return cu_text_px(px, x, cy, t, c, align, gfx_width());
++#endif
++	(void)custom;
++	(void)px;
++	int tw = gfx_text_width(f, t);
++	gfx_text(f, align == 0 ? x : align == 1 ? x - tw / 2 : x - tw, cy - f->h / 2, t, c);
++	return tw;
++}
++
++static void scope_mhz(sbuf_t *b, uint32_t hz)
++{
++	sb_u32(b, hz / 1000000u, 1);
++	sb_chr(b, '.');
++	sb_u32(b, hz / 1000u % 1000u, 3);
++}
++
++void ui_draw_scope(const radio_view_t *v, const ui_scope_draw_t *d)
++{
++	const ui_layout_t *L = &ui_layout;
++	const font_t *sm = L->small, *tn = L->tiny;
++	int w = gfx_width(), h = gfx_height();
++	char buf[40];
++	sbuf_t b;
++	gfx_clear(ui_col.bg);
++	bool custom = false;
++	int y;
++#if CONFIG_UI_KAWAII
++	custom = custom_ui_enabled();
++#endif
++	if (custom) {
++#if CONFIG_UI_KAWAII
++		cu_strip(v, &ui_st, v->state, NULL);
++#endif
++		y = 39;
++	} else {
++		y = ui_draw_top(v, &ui_st, TR(SCOPE_TITLE, "Band scope"), NULL) + 2;
++	}
++	int bottom = custom ? h - 37 : L->hint_y - 2;
++	const radio_scope_view_t *sc = &v->scope;
++	int n = sc->n ? sc->n : RADIO_SCOPE_BINS;
++	int bx = 9, bw = w - 18;		// the bins span bx .. bx + bw
++	// On a light screen the noise floor (level 1) is left out: navy on white reads as dirt
++	uint8_t floor_lv = ((ui_col.bg >> 11) & 31u) + ((ui_col.bg >> 5) & 63u) / 2u > 40u ? 2u : 1u;
++	uint32_t half = d->step_hz * (uint32_t)n / 2u;
++	// Header: the centre frequency large, the span, the strongest signal and its level
++	int hh = 44;
++	scope_box(3, y, w - 6, hh);
++	sb_init(&b, buf, sizeof buf);
++	sb_freq(&b, d->center_hz);
++	scope_text(custom, 30, L->medium, 12, y + hh / 2, buf, ui_col.fg, 0);
++	sb_init(&b, buf, sizeof buf);
++	sb_str(&b, TR(SCOPE_SPAN, "SPAN "));
++	uint32_t span = 2u * half;
++	if (span >= 1000000u) {
++		sb_u32(&b, span / 1000000u, 1);
++		sb_chr(&b, '.');
++		sb_u32(&b, span / 100000u % 10u, 1);
++		sb_str(&b, " MHZ");
++	} else {
++		sb_u32(&b, span / 1000u, 1);
++		sb_str(&b, " KHZ");
++	}
++	scope_text(custom, 15, tn, w - 12, y + 13, buf, ui_col.dim, 2);
++	if (d->peak >= 0 && sc->dbm[d->peak] > -127) {
++		sb_init(&b, buf, sizeof buf);
++		sb_i32(&b, sc->dbm[d->peak]);
++		sb_str(&b, " DBM");
++		int tw = scope_text(custom, 15, tn, w - 12, y + hh - 13, buf, ui_col.fg, 2);
++		gfx_fill(w - 12 - tw - 12, y + hh - 17, 8, 8, scope_col[ui_scope_level(sc->dbm[d->peak])]);
++	}
++	y += hh + 4;
++	// Spectrum: a bar per frequency in its level's colour, the recent highest as a tick over it, the centre marked
++	int sp_h = (bottom - y) * 46 / 100;
++	scope_box(3, y, w - 6, sp_h);
++	int base = y + sp_h - 8, top = y + 12, room = base - top;
++	for (int k = 1; k < 4; k++)	// faint level lines
++		for (int x = bx; x < bx + bw; x += 4)
++			gfx_fill(x, base - k * room / 4, 1, 1, ui_col.line);
++	for (int x = top; x < base; x += 3)	// the centre
++		gfx_fill(bx + bw / 2, x, 1, 1, ui_col.dim);
++	for (int i = 0; i < n; i++) {
++		int x0 = bx + i * bw / n, x1 = bx + (i + 1) * bw / n - 1;
++		int8_t dbm = sc->dbm[i];
++		uint8_t lv = ui_scope_level(dbm);
++		if (lv >= floor_lv) {
++			int bh = (dbm + 128) * room / 64;
++			bh = bh < 2 ? 2 : bh > room ? room : bh;
++			gfx_fill(x0, base - bh, x1 - x0, bh, scope_col[lv]);
++		}
++		if (d->hold != NULL && ui_scope_level(d->hold[i]) >= 2) {
++			int ph = (d->hold[i] + 128) * room / 64;
++			ph = ph > room ? room : ph;
++			gfx_fill(x0, base - ph - 3, x1 - x0, 2, ui_col.fg);
++		}
++		if (i == sc->pos && sc->on)
++			gfx_fill(x0, base + 3, x1 - x0, 2, ui_col.dim);	// where the receiver is now
++	}
++	if (d->peak >= 0) {	// a small triangle over the strongest
++		int px = bx + d->peak * bw / n + bw / n / 2;
++		for (int k = 0; k < 6; k++)
++			gfx_fill(px - k, y + 3 + k, 2 * k + 1, 1, ui_col.fg);
++	}
++	y += sp_h + 2;
++	// The frequency scale: the edges and the middle
++	int sh = custom ? 18 : tn->h + 2;
++	for (int k = 0; k < 3; k++) {
++		uint32_t f = k == 0 ? d->center_hz - half : k == 1 ? d->center_hz : d->center_hz + half;
++		sb_init(&b, buf, sizeof buf);
++		scope_mhz(&b, f);
++		scope_text(custom, 15, tn, k == 0 ? bx : k == 1 ? w / 2 : bx + bw, y + sh / 2, buf, ui_col.dim, k);
++	}
++	y += sh + 2;
++	// Waterfall: the newest pass at the top, the older ones below as far as the room goes
++	int wf_h = bottom - y;
++	scope_box(3, y, w - 6, wf_h);
++	int rows = (wf_h - 8) / 2 < UI_SCOPE_WF_ROWS ? (wf_h - 8) / 2 : UI_SCOPE_WF_ROWS;
++	int rh = (wf_h - 8) / rows;
++	for (int r = 0; r < d->wf_rows && r < rows; r++) {
++		const uint8_t *row = d->wf[(d->wf_head + UI_SCOPE_WF_ROWS - r) % UI_SCOPE_WF_ROWS];
++		int ry = y + 4 + rh * r;
++		for (int i = 0; i < n; i++) {
++			uint8_t lv = (uint8_t)((row[i >> 1] >> ((i & 1) ? 0 : 4)) & 0x0Fu);
++			if (lv >= floor_lv && lv < 7) {
++				int x0 = bx + i * bw / n, x1 = bx + (i + 1) * bw / n;
++				gfx_fill(x0, ry, x1 - x0, rh, scope_col[lv]);
++			}
++		}
++	}
++	if (d->status != NULL)
++		scope_text(custom, 18, sm, w / 2, y + wf_h / 2, d->status, ui_col.fg, 1);
++	if (custom) {
++#if CONFIG_UI_KAWAII
++		cu_bar(&ui_st, TR(SCOPE_TUNE, "TUNE"), "", TR(SCOPE_BACK, "BACK"));
++#endif
++	} else {
++		ui_draw_hint(TR(SCOPE_HINT, "OK tune peak  Up/Dn move  1-4 zoom"), false);
++	}
++	ui_draw_banner(&ui_st);
++}
++
++#endif
++
 +// Capsule Restricted Mode's PIN screen: the Bubble look in the custom styles, else a plain one
 +void ui_draw_pin4(const char *title, const char *prompt, int typed, const char *status, const char *foot)
 +{
@@ -2111,7 +2830,7 @@ index 8185181..71ff335 100644
  
  static const color_t acc[UI_ACCENT_COUNT] = {
  	[UI_ACCENT_DEFAULT] = RGB565(216, 216, 216),
-@@ -3382,6 +3414,8 @@ static const char *home_hint(const radio_view_t *v, const ui_state_t *s)
+@@ -3382,6 +3592,8 @@ static const char *home_hint(const radio_view_t *v, const ui_state_t *s)
  		return deny_action(v);
  	if (s->entry)
  		return TR(FREQ_HINT_ENTRY, "OK tune  Back delete");
@@ -2120,7 +2839,7 @@ index 8185181..71ff335 100644
  	if (s->locked)
  		return TR(LOCK_HINT_HOLD_STAR, TEXT_ALT_OPEN "Keys locked: hold * to unlock"
  			TEXT_ALT_NEXT "Locked: hold * to unlock" TEXT_ALT_CLOSE);
-@@ -4857,6 +4891,8 @@ static const char *dual_hint(const radio_view_t *v, const ui_state_t *s)
+@@ -4857,6 +5069,8 @@ static const char *dual_hint(const radio_view_t *v, const ui_state_t *s)
  		return deny_action(v);
  	if (s->entry)
  		return TR(FREQ_HINT_ENTRY, "OK tune  Back delete");
@@ -2129,7 +2848,7 @@ index 8185181..71ff335 100644
  	if (s->locked)
  		return TR(LOCK_HINT_HOLD_STAR, TEXT_ALT_OPEN "Keys locked: hold * to unlock"
  			TEXT_ALT_NEXT "Locked: hold * to unlock" TEXT_ALT_CLOSE);
-@@ -5095,6 +5131,10 @@ void ui_draw_banner(const ui_state_t *s)
+@@ -5095,6 +5309,10 @@ void ui_draw_banner(const ui_state_t *s)
  	const ui_banner_t *bn = &s->banner;
  	if (bn->kind == UI_BANNER_NONE)
  		return;
@@ -2140,7 +2859,7 @@ index 8185181..71ff335 100644
  	const ui_layout_t *L = &ui_layout;
  	const font_t *f = L->small;
  	int w = gfx_width();
-@@ -5498,10 +5538,11 @@ static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, c
+@@ -5498,10 +5716,11 @@ static __attribute__((noinline)) int factory_hub_icon(int x, int y, int row_h, c
      case '1': idx = 0; break;
      case '2': idx = 1; break;
      case '3': idx = 2; break;
@@ -2157,7 +2876,7 @@ index 8185181..71ff335 100644
      }
      int sz = row_h - 2;
 diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
-index 38086d4..77cc352 100644
+index 38086d4..33a8509 100644
 --- a/core/ui/ui_screens.h
 +++ b/core/ui/ui_screens.h
 @@ -41,6 +41,7 @@ typedef enum {
@@ -2186,16 +2905,31 @@ index 38086d4..77cc352 100644
  #if CONFIG_UI_KAWAII
  bool ui_style_available(void);
  void ui_visual_style_set(uint8_t style);
-@@ -245,6 +250,7 @@ extern uint32_t ui_strip_draws;
+@@ -245,6 +250,22 @@ extern uint32_t ui_strip_draws;
  extern uint32_t ui_hint_draws;
  int ui_draw_top(const radio_view_t *v, const ui_state_t *s, const char *prefix, const char *name);
  void ui_draw_title(const font_t *f, int x, int y, int max_w, const char *prefix, const char *name, color_t c);
++#if CONFIG_BAND_SCOPE
++// Capsule band scope, as the screen keeps it: the waterfall's rows (newest at head, levels 0..6 two to a byte), the
++// highest level each bin reached lately, the strongest bin of the last pass (-1 none) and what to say when not running
++#define UI_SCOPE_WF_ROWS	40
++typedef struct {
++	const uint8_t (*wf)[RADIO_SCOPE_BINS / 2];
++	uint8_t wf_head, wf_rows;
++	const int8_t *hold;
++	int8_t peak;
++	uint32_t center_hz, step_hz;
++	const char *status;
++} ui_scope_draw_t;
++void ui_draw_scope(const radio_view_t *v, const ui_scope_draw_t *d);
++uint8_t ui_scope_level(int8_t dbm);
++#endif
 +void ui_draw_pin4(const char *title, const char *prompt, int typed, const char *status, const char *foot);
  void ui_draw_hint(const char *text, bool toast);
  #if CONFIG_UI_KAWAII
  void ui_custom_cells(bool on);	// Custom styles: the stock-layout pages draw in the style's font
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 5cb4d6b..b0c905a 100644
+index 5cb4d6b..c13c940 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
 @@ -513,11 +513,19 @@ typedef enum {
@@ -2213,8 +2947,8 @@ index 5cb4d6b..b0c905a 100644
  // UI_SET_CLASSIC_STYLE values. Keep the stored values for Pink and RadioFoundry.
  enum { UI_STYLE_PINK, UI_STYLE_RADIOFOUNDRY, UI_STYLE_CENTERED, UI_STYLE_FACTORY, UI_STYLE_CUSTOM, UI_STYLE_CUSTOM_TAN, UI_STYLE_CUSTOM_OLIVE, UI_STYLE_CUSTOM_NAVY, UI_STYLE_CUSTOM_DARK, UI_STYLE_CUSTOM_PURPLE, UI_STYLE_CUSTOM_BLUE, UI_STYLE_CUSTOM_GRAY, UI_STYLE_CUSTOM_GREEN, UI_STYLE_CUSTOM_SKY, UI_STYLE_CUSTOM_RWB, UI_STYLE_CUSTOM_OU, UI_STYLE_CUSTOM_MATRIX, UI_STYLE_CUSTOM_REDLINE,
 +	UI_STYLE_CUSTOM_MONO,	// Capsule: black with white outlines and text; the selection is white with black text
-+	UI_STYLE_CUSTOM_DRIVE_DARK,	// Capsule Drive Dark: in-car dashboard colours, dark gray on black, blue selection
-+	UI_STYLE_CUSTOM_DRIVE_LIGHT,	// Capsule Drive Light: the same on a light screen, white bubbles
++	UI_STYLE_CUSTOM_DRIVE_DARK,	// Capsule Drive Night: in-car dashboard colours on black (shown as "Drive Night")
++	UI_STYLE_CUSTOM_DRIVE_LIGHT,	// Capsule Drive Day: the same on a pale screen, white bubbles (shown as "Drive Day")
  	UI_STYLE_COUNT };
  
  // UI_SET_ACCENT values: the theme's own highlight (blue), or one of seven. Color displays only
@@ -2627,7 +3361,7 @@ index 9d1e7b8..e1fee60 100644
  
  | Rule | Why |
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 53c1053..8cee4b1 100644
+index 53c1053..c5a66b1 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
 @@ -773,8 +773,112 @@ bool radio_req_dmr_replay(radio_dmr_replay_cmd_t cmd)
@@ -2752,7 +3486,74 @@ index 53c1053..8cee4b1 100644
  #if CONFIG_DMR_REPLAY
  	if (id == UI_SET_DMR_REPLAY)
  		return radio_req_dmr_replay(value ? RADIO_DMR_REPLAY_ON : RADIO_DMR_REPLAY_OFF);
-@@ -2871,6 +2977,9 @@ static const ui_gps_sat_t sim_sats[] = {
+@@ -1798,6 +1904,66 @@ uint8_t ui_svc_vfo_copy(const radio_view_t *v)
+ 	sim_vfo(true);
+ 	return VFO_COPY_OK;
+ }
++#if CONFIG_BAND_SCOPE
++// The band scope: a pretend band, swept two bins a tick. A strong repeater, a weaker simplex that comes and goes, a
++// DMR carrier in bursts and a wide noisy signal, over a noise floor that wanders
++static uint32_t sim_scope_rand = 12345u;
++bool radio_req_scope(uint32_t lo, uint32_t step, uint8_t n, uint32_t tune_hz)
++{
++	if (n == 0) {
++		view.scope.on = false;
++		if (tune_hz)
++			radio_req_vfo_set(tune_hz);
++		changed();
++		return true;
++	}
++	view.scope.lo_hz = lo;
++	view.scope.step_hz = step;
++	view.scope.n = n;
++	view.scope.pos = 0;
++	view.scope.on = true;
++	memset(view.scope.dbm, -128, sizeof view.scope.dbm);
++	changed();
++	return true;
++}
++
++static void sim_scope_tick(uint32_t t)
++{
++	radio_scope_view_t *s = &view.scope;
++	if (!s->on)
++		return;
++	for (int k = 0; k < 2; k++) {
++		sim_scope_rand = sim_scope_rand * 1103515245u + 12345u;
++		int noise = -124 + (int)((sim_scope_rand >> 16) % 7u);
++		uint32_t hz = s->lo_hz + (uint32_t)s->pos * s->step_hz;
++		int d = noise;
++		// offsets from the middle of the sweep, so whatever band is shown has something on it
++		uint32_t mid = s->lo_hz + s->step_hz * (s->n / 2u);
++		struct { int32_t off; int dbm; uint32_t on_ms, period_ms; uint32_t width; } sig[] = {
++			{ 62500, -64, 1, 1, 6000 }, { -100000, -86, 2600, 4100, 6000 },
++			{ 187500, -78, 450, 900, 7000 }, { -225000, -100, 1, 1, 30000 },
++			{ 0, -93, 5200, 9000, 6000 }, { -12500 * 13, -105, 1500, 2300, 5000 },
++		};
++
++		for (unsigned i = 0; i < sizeof sig / sizeof sig[0]; i++) {
++			uint32_t at = (uint32_t)((int32_t)mid + sig[i].off), off = hz > at ? hz - at : at - hz;
++			if (off > sig[i].width + s->step_hz / 2)
++				continue;
++			if (sig[i].period_ms > 1 && t % sig[i].period_ms >= sig[i].on_ms)
++				continue;
++			int lvl = sig[i].dbm - (int)(off * 12u / (sig[i].width + s->step_hz));
++			if (lvl > d)
++				d = lvl;
++		}
++		s->dbm[s->pos] = (int8_t)d;
++		if (++s->pos >= s->n) {
++			s->pos = 0;
++			s->sweep++;
++		}
++	}
++	changed();
++}
++#endif
+ #if CONFIG_MONITOR_SCAN
+ static uint32_t sim_monitor_hi, sim_monitor_step;
+ 
+@@ -2871,6 +3037,9 @@ static const ui_gps_sat_t sim_sats[] = {
  };
  #define SIM_SATS	(sizeof(sim_sats) / sizeof(sim_sats[0]))
  
@@ -2762,7 +3563,7 @@ index 53c1053..8cee4b1 100644
  bool ui_svc_position(ui_position_t *out)
  {
  	memset(out, 0, sizeof(*out));
-@@ -2885,7 +2994,7 @@ bool ui_svc_position(ui_position_t *out)
+@@ -2885,7 +3054,7 @@ bool ui_svc_position(ui_position_t *out)
  	out->hdop10 = 9;
  	out->speed_kmh = 4;
  	out->course = 45;
@@ -2771,7 +3572,17 @@ index 53c1053..8cee4b1 100644
  	out->utc_date = 231126;
  	return true;
  }
-@@ -3045,6 +3154,11 @@ static void advance(uint32_t ms)
+@@ -2994,6 +3163,9 @@ static void step(void)
+ #endif
+ 	if (view.state == RS_TX)
+ 		view.tx_elapsed_ms += TICK_MS;
++#if CONFIG_BAND_SCOPE
++	sim_scope_tick(now_ms);
++#endif
+ 	if (ptt_up_at && now_ms >= ptt_up_at) {
+ 		ptt_up_at = 0;
+ 		input_event_t ev = { ACT_PTT, GESTURE_UP, 0, false };
+@@ -3045,6 +3217,11 @@ static void advance(uint32_t ms)
  
  void sim_reset(const sim_geom_t *g, sim_map_t map)
  {
@@ -2783,7 +3594,7 @@ index 53c1053..8cee4b1 100644
  	emergency_on = false;
  	sim_foreign = sim_held = false;
  	disp.width = g->w;
-@@ -3830,6 +3944,13 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -3830,6 +4007,13 @@ static bool run_token(char *t, char *err, size_t len)
  		advance(200);
  		return true;
  	}
@@ -2797,7 +3608,7 @@ index 53c1053..8cee4b1 100644
  	if (strcmp(t, "wait") == 0) {
  		advance(arg != NULL ? (uint32_t)atoi(arg) : 1000u);
  		return true;
-@@ -4289,12 +4410,15 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4289,12 +4473,15 @@ static bool run_token(char *t, char *err, size_t len)
  	}
  	if (strcmp(t, "splash") == 0) {		// the boot screen (last in a script: nothing redraws over it)
  		if (arg != NULL && strcmp(arg, "loader") == 0) {	// the stub entry's (stub_entry.c show_banner)
@@ -2815,7 +3626,7 @@ index 53c1053..8cee4b1 100644
  		return true;
  	}
  	if (strcmp(t, "offfailed") == 0) {	// the housekeeping task couldn't switch off (the knob holds the supply)
-@@ -4366,6 +4490,15 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4366,6 +4553,15 @@ static bool run_token(char *t, char *err, size_t len)
  		advance(200);
  		return true;
  	}
