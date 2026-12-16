@@ -11,6 +11,7 @@
 #include "ui_nav.h"
 #include "ui_svc.h"
 #include "fmt.h"
+#include "board.h"
 #include "font.h"
 #include "gfx.h"
 #include "i18n.h"
@@ -229,6 +230,8 @@ static void pane_fill(uint8_t i)
 	p->mode = shown_mode(&ui_tmp_ch);
 	p->am = p->mode == RADIO_MODE_FM && radio_am_channel(&ui_tmp_ch);	// as the receiver hears it (Home's mode word)
 	p->rx_hz = ui_tmp_ch.rx_hz;
+	p->tx_hz = ui_tmp_ch.rx_only ? 0 : ui_tmp_ch.tx_hz;
+	p->power = s->valid ? s->power : ui_tmp_ch.power == CODEPLUG_POWER_DEFAULT ? board.power_default : ui_tmp_ch.power;
 	if (p->mode == RADIO_MODE_P25 || p->mode == RADIO_MODE_NXDN)
 		return;	// no tone or slot: the engine's own squelch (the channel's settings say which)
 	sbuf_t b;

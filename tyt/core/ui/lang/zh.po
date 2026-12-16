@@ -4345,6 +4345,16 @@ msgid "Transmit timer ring"
 msgstr ""
 
 #: core/ui/ui_menus.c
+msgctxt "SET_LABEL_HOME_CH_NUMBER"
+msgid "Channel number on Home"
+msgstr ""
+
+#: core/ui/ui_menus.c
+msgctxt "SET_LABEL_HOME_POWER"
+msgid "Power level on Home"
+msgstr ""
+
+#: core/ui/ui_menus.c
 msgctxt "SET_LABEL_LANGUAGE"
 msgid "Language"
 msgstr "语言"
@@ -5198,6 +5208,11 @@ msgstr "扫描"
 msgctxt "TOP_CHIP_ROAM"
 msgid "ROAM"
 msgstr "漫游"
+
+#: core/ui/ui_screens.c
+msgctxt "HOME_CH_PREFIX"
+msgid "CH "
+msgstr ""
 
 #: core/ui/ui_screens.c
 msgctxt "HOME_STATE_P25T_HUNT"

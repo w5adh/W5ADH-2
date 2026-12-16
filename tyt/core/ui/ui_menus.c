@@ -7807,6 +7807,10 @@ static const set_item_t s_display[] = {
 	ACTION(TRN(SET_LABEL_ZONE_STYLES_RESET, "Reset all zone styles"), "zone styles same clear", SA_ZONE_STYLES_RESET),
 	TOGGLE(TRN(SET_LABEL_SIGNAL_REPORT, "Signal report"), "strength rssi s-meter after call", UI_SET_SIGNAL_REPORT),
 	TOGGLE(TRN(SET_LABEL_TX_RING, "Transmit timer ring"), "tx time-out countdown timer", UI_SET_TX_RING),
+	TOGGLE(TRN(SET_LABEL_HOME_CH_NUMBER, "Channel number on Home"), "channel number single dual watch",
+		UI_SET_HOME_CH_NUMBER),
+	TOGGLE(TRN(SET_LABEL_HOME_POWER, "Power level on Home"), "power output level watts high low single dual watch",
+		UI_SET_HOME_POWER),
 #endif
 	// Last, so the rows above keep their places; its search words are "language" in other languages, for a user who
 	// can't read the English

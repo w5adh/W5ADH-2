@@ -3476,6 +3476,13 @@ static bool run_token(char *t, char *err, size_t len)
 		advance(200);
 		return true;
 	}
+	if (strcmp(t, "chnum") == 0 || strcmp(t, "pwr") == 0) {	// Capsule: Home's channel number / power level on
+		uint8_t id = t[0] == 'c' ? UI_SET_HOME_CH_NUMBER : UI_SET_HOME_POWER;
+		ui_svc_setting_set(id, 1);
+		ui_apply_setting(id, 1);
+		changed();
+		return true;
+	}
 	if (strcmp(t, "txring") == 0) {	// Capsule: the transmit timer ring on, with a time-out (s, default 180)
 		ui_svc_setting_set(UI_SET_TX_RING, 1);
 		ui_apply_setting(UI_SET_TX_RING, 1);
