@@ -461,7 +461,7 @@ index eb6bc7d..aaf03f9 100644
  #if CONFIG_STUB_ENTRY
  #if !CONFIG_DEBUGLINK
 diff --git a/core/ui/custom_ui.inc b/core/ui/custom_ui.inc
-index edd7495..3ed5e02 100644
+index edd7495..bd7695d 100644
 --- a/core/ui/custom_ui.inc
 +++ b/core/ui/custom_ui.inc
 @@ -14,7 +14,7 @@
@@ -625,7 +625,7 @@ index edd7495..3ed5e02 100644
  }
  
  // ---- Home -----------------------------------------------------------------------------------------------------
-@@ -623,15 +691,27 @@ static const char *cu_tx_word(const radio_view_t *v)
+@@ -623,15 +691,44 @@ static const char *cu_tx_word(const radio_view_t *v)
  #if CONFIG_DMR
  	if (v->ch.mode == RADIO_MODE_DMR) {
  		switch (v->dmr.state) {
@@ -646,6 +646,23 @@ index edd7495..3ed5e02 100644
 +	return v->roger ? CU_ES("ENDING", "TERMINANDO") : CU_ES("ON AIR", "AL AIRE");
 +}
 +
++// Capsule Power level on Home: H, M or L (the DM-32's M+ shows as M, L- as L); a level named in watts as it is
++static const char *cu_power_short(uint8_t level, uint32_t tx_hz, char *out, size_t cap)
++{
++	const char *name = ui_power_name(level, tx_hz);
++	out[0] = 0;
++	if (name == NULL || !name[0] || cap < 2)
++		return out;
++	size_t n = strlen(name);
++	if (name[n - 1] == 'W' || (name[0] != 'H' && name[0] != 'M' && name[0] != 'L')) {
++		str_copy(out, cap, name);
++		return out;
++	}
++	out[0] = name[0];
++	out[1] = 0;
++	return out;
++}
++
 +// Capsule Home option: "CH 12" (the codeplug channel number, as the CPS numbers it)
 +static const char *cu_ch_number(uint16_t n, char *out, size_t cap)
 +{
@@ -659,20 +676,20 @@ index edd7495..3ed5e02 100644
  }
  
  #if CONFIG_DUAL_WATCH
-@@ -659,6 +739,12 @@ static void cu_dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int
+@@ -659,6 +756,12 @@ static void cu_dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int
  		for (int k = 0; k < 8; k++)
  			gfx_hline(tgx + tw / 2 - k / 2, cy - 4 + k, 2 * (k / 2) + 1, tag_ink);
  	}
 +	static char opt[16];
 +	if (s->home_power && p->tx_hz) {	// Capsule: the power level at the foot of the tag ("H", "M+", "5W")
-+		const char *pn = ui_power_name(p->power, p->tx_hz);
-+		if (pn != NULL)
++		const char *pn = cu_power_short(p->power, p->tx_hz, opt, sizeof opt);
++		if (pn[0])
 +			cu_text(L->tiny, tgx + tw / 2, tgy + tgh - L->tiny->h - 4, pn, tag_ink, CU_CENTER, tw - 2);
 +	}
  
  	int tx0 = tgx + tw + 8, tw_max = x0 + bw - 8 - tx0;
  	static char buf[64], up[64];
-@@ -666,7 +752,15 @@ static void cu_dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int
+@@ -666,7 +769,15 @@ static void cu_dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int
  	// The zone, and the channel's mode at the right of the same line
  	const char *pm = p->am ? "AM" : ui_mode_name(p->mode);
  	int mw = cu_text(L->tiny, tx0 + tw_max, y + 10, pm, main, CU_RIGHT, tw_max / 3);
@@ -689,7 +706,7 @@ index edd7495..3ed5e02 100644
  	// Name (a VFO shows its frequency, or the digits being typed)
  	dual_name(s, i, buf, sizeof buf);
  	cu_upper(up, sizeof up, buf);
-@@ -691,9 +785,9 @@ static void cu_dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int
+@@ -691,9 +802,9 @@ static void cu_dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int
  	uint32_t hz = tx ? radio_tx_frequency(v) : p->rx_hz;
  	sb_init(&b, buf, sizeof buf);
  	sb_freq(&b, hz);
@@ -700,7 +717,7 @@ index edd7495..3ed5e02 100644
  	if (tx)
  		cu_meter(mx, y + 87, 5, CU_TXC, CU_DIM);
  	else if (rx)
-@@ -712,7 +806,12 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
+@@ -712,7 +823,12 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
  	cu_strip(v, s, v->state, NULL);
  	cu_dual_pane(v, s, 0, top, ph);
  	cu_dual_pane(v, s, 1, top + ph + CU_GAP, ph);
@@ -714,7 +731,7 @@ index edd7495..3ed5e02 100644
  	ui_draw_banner(s);
  	return true;
  }
-@@ -764,10 +863,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
+@@ -764,10 +880,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
  	else if (sec >= 60u) { n = sec / 60u; unit = 'm'; }
  	sbuf_t b;
  	sb_init(&b, out, cap);
@@ -731,7 +748,7 @@ index edd7495..3ed5e02 100644
  }
  
  // The rows under the main bubble: the last calls heard, newest first. Where the radio keeps no list (an air mode) the
-@@ -806,13 +911,26 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
+@@ -806,13 +928,26 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
  			cu_age(aged, sizeof aged, s->now_ms - r->ms, true);
  			// the age gives up its "AGO" before it runs into the talkgroup
  			const char *shown = col2 + cu_tw(f, mid) + 8 + cu_tw(f, aged) <= ax ? aged : age;
@@ -760,7 +777,7 @@ index edd7495..3ed5e02 100644
  #if CONFIG_UI_KAWAII && (CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_M17 || CONFIG_DSTAR)
  	int idx = classic_air_index(v);
  	if (idx >= 0) {
-@@ -858,6 +976,123 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
+@@ -858,6 +993,123 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
  	return true;
  }
  
@@ -884,7 +901,7 @@ index edd7495..3ed5e02 100644
  // The entry points are not inlined: merged into ui_draw_home, ui_draw_list and ui_draw_quick they grew those frames
  // and the UI task's stack check (tools/stack_check.py) came out 32 bytes over
  static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_state_t *s)
-@@ -942,6 +1177,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -942,6 +1194,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  			}
  		}
  		rx = receiving;
@@ -899,7 +916,7 @@ index edd7495..3ed5e02 100644
  	}
  	(void)caller;
  
-@@ -953,9 +1196,27 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -953,9 +1213,27 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  	int my = CU_BODY_Y, mh = heard_y - CU_GAP - my, mw = w - 2 * CU_STRIP_X_PAD;
  	int mx = CU_STRIP_X_PAD, cx = w / 2, inner = mw - 24;
  	cu_bubble(mx, my, mw, mh, 10, CU_BOX);
@@ -912,8 +929,8 @@ index edd7495..3ed5e02 100644
 +		const char *right = mode_word(v);
 +		color_t rc = CU_ACC(CU_A_ORANGE, CU_TAN);
 +		if (s->home_power && !data && radio_tx_frequency(v)) {
-+			const char *pn = ui_power_name(v->power, radio_tx_frequency(v));
-+			if (pn != NULL && pn[0]) {
++			const char *pn = cu_power_short(v->power, radio_tx_frequency(v), opt, sizeof opt);
++			if (pn[0]) {
 +				right = pn;
 +				if (tx)
 +					rc = CU_TXC;
@@ -930,7 +947,7 @@ index edd7495..3ed5e02 100644
  			inner - 2 * (mwid + 8));
  	}
  
-@@ -981,13 +1242,15 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -981,13 +1259,15 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  
  	int sq_y = my + mh - 16;
  	if (tx && !data) {
@@ -948,7 +965,7 @@ index edd7495..3ed5e02 100644
  		cu_meter(cx - CU_METER_W / 2, sq_y, 5, CU_TXC, CU_DIM);
  	} else if (rx && call[0]) {
  		// A call: the caller large, then who, then the talkgroup
-@@ -1023,12 +1286,17 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -1023,12 +1303,17 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  	} else {
  		cu_text_px(40, cx, my + 48, up, rx ? CU_RXC : CU_TAN, CU_CENTER, inner);
  		cu_text(L->small, cx, my + 88, l1, CU_TAN, CU_CENTER, inner);
@@ -968,7 +985,7 @@ index edd7495..3ed5e02 100644
  	ui_draw_banner(s);
  	return true;
  }
-@@ -1079,7 +1347,12 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+@@ -1079,7 +1364,12 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
  		static char label[56], val[48], text[64];
  		sbuf_t b;
  		sb_init(&b, text, sizeof text);
@@ -982,7 +999,7 @@ index edd7495..3ed5e02 100644
  			sb_chr(&b, it.num);
  			sb_str(&b, "  ");
  		}
-@@ -1098,7 +1371,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+@@ -1098,7 +1388,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
  		if (val[0]) {
  			vw = cu_text_px(22, w - CU_STRIP_X_PAD - 14, y + rowh / 2, val, vfg, CU_RIGHT, avail / 2) + 10;
  		}
@@ -991,7 +1008,7 @@ index edd7495..3ed5e02 100644
  	}
  
  	const char *title = l->name != NULL ? l->name : l->prefix;
-@@ -1106,7 +1379,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+@@ -1106,7 +1396,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
  	tt[0] = 0;
  	if (title != NULL)
  		cu_upper(tt, sizeof tt, title);
@@ -1000,7 +1017,7 @@ index edd7495..3ed5e02 100644
  	int cy = h - CU_BAR_H - CU_STRIP_Y + CU_BAR_H / 2;
  	if (first > 0)
  		for (int k = 0; k < 7; k++)
-@@ -1147,7 +1420,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
+@@ -1147,7 +1437,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
  		sb_chr(&b, ' ');
  		sb_str(&b, label + 1);
  		cu_upper(up, sizeof up, name);
@@ -1009,7 +1026,7 @@ index edd7495..3ed5e02 100644
  		if (edit) {
  			sb_init(&b, shown, sizeof shown);
  			sb_chr(&b, '<');
-@@ -1160,7 +1433,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
+@@ -1160,7 +1450,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
  		cu_upper(vup, sizeof vup, shown);
  		cu_text_px(40, x + tw / 2, y + th - th * 2 / 5, vup, fg, CU_CENTER, tw - 2);
  	}
