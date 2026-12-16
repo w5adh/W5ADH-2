@@ -151,3 +151,6 @@ MSG_ROW_SENT	Enviados
 MSG_ROW_NEW_SUFFIX	 nuevos
 MSG_ROW_REPLY	Responder
 MSG_ROW_SEND_AGAIN	Enviar de nuevo
+SET_LABEL_HOME_CH_NUMBER	Número de canal en inicio
+SET_LABEL_HOME_POWER	Potencia en inicio
+HOME_CH_PREFIX	CA 

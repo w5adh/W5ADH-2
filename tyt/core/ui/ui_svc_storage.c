@@ -315,6 +315,10 @@ static __attribute__((noinline)) int32_t setting_get_flash(uint8_t id)
 		return (SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_TX_RING) != 0;
 	case UI_SET_RESTRICTED:
 		return (SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_RESTRICTED) != 0;
+	case UI_SET_HOME_CH_NUMBER:
+		return (SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_CH_NUMBER) != 0;
+	case UI_SET_HOME_POWER:
+		return (SETTINGS_FIELD(capsule_flags) & SETTINGS_CAPSULE_POWER) != 0;
 	case UI_SET_NIGHT_STYLE: {
 		uint8_t night = SETTINGS_FIELD(night_style);
 		return CONFIG_THEME_BUBBLE && (night <= UI_STYLE_COUNT || night == UI_NIGHT_DRIVE) ? night : 0;
@@ -526,6 +530,14 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
 	case UI_SET_ZONE_STYLE:
 		return ui_zone_style_zone() != NULL && value >= 0 && value <= UI_STYLE_COUNT &&
 		       ui_svc_zone_style_set(ui_zone_style_zone(), (uint8_t)value);
+	case UI_SET_HOME_CH_NUMBER:
+	case UI_SET_HOME_POWER: {
+		uint8_t bit = id == UI_SET_HOME_POWER ? SETTINGS_CAPSULE_POWER : SETTINGS_CAPSULE_CH_NUMBER;
+		st = settings_begin();
+		st->capsule_flags = (uint8_t)(value != 0 ? st->capsule_flags | bit : st->capsule_flags & ~bit);
+		settings_end(hal_millis());
+		return true;
+	}
 	case UI_SET_TX_RING:
 		st = settings_begin();
 		st->capsule_flags = (uint8_t)(value != 0 ? st->capsule_flags | SETTINGS_CAPSULE_TX_RING :

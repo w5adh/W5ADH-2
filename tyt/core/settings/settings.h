@@ -277,6 +277,8 @@ typedef struct {
 #define SETTINGS_CAPSULE_RETIRED	0x06u	// bits 1-2: the retired big clock (an older save may hold them): unused
 #define SETTINGS_CAPSULE_TX_RING	0x08u	// the transmit timer ring
 #define SETTINGS_CAPSULE_RESTRICTED	0x10u	// Restricted Mode, with restricted_pin
+#define SETTINGS_CAPSULE_CH_NUMBER	0x20u	// Home shows the channel number (single and dual watch)
+#define SETTINGS_CAPSULE_POWER		0x40u	// Home shows the power level (single and dual watch)
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
 // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field

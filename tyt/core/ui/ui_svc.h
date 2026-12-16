@@ -482,6 +482,8 @@ typedef enum {
 	UI_SET_ZONE_STYLE,	// Capsule: the zone in use's own Visual style, 0 none (the saved one), n: UI_STYLE_* n - 1
 	UI_SET_TX_RING,		// Capsule: the transmit timer ring round Home's bubble while transmitting, 1 on (default 0)
 	UI_SET_RESTRICTED,	// Capsule Restricted Mode: 1 on (read only: ui_svc_restricted_on / _off set it, with the PIN)
+	UI_SET_HOME_CH_NUMBER,	// Capsule: 1 Home shows the channel number, single and dual watch (0 off, the default)
+	UI_SET_HOME_POWER,	// Capsule: 1 Home shows the power level, single and dual watch (0 off, the default)
 	UI_SET_COUNT
 } ui_setting_t;
 

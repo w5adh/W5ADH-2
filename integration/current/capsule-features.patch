@@ -389,7 +389,7 @@ index fd7ba7f..1dde9d3 100644
  static settings_t live;			// under the quick lock
  static settings_t saved;		// what the newest record holds (or the defaults)
 diff --git a/core/settings/settings.h b/core/settings/settings.h
-index 8075d25..9796c27 100644
+index 8075d25..a426ec7 100644
 --- a/core/settings/settings.h
 +++ b/core/settings/settings.h
 @@ -251,7 +251,7 @@ typedef struct {
@@ -401,7 +401,7 @@ index 8075d25..9796c27 100644
  	// 0: default; 1..20: legacy 25 ms units. The adaptive setting has its own stored value.
  	uint8_t zone_scan_dwell_25ms;	// was reserved_vfo
  	uint8_t home_name_first;	// 1: emphasize the memory channel name in Pink Home
-@@ -277,8 +277,21 @@ typedef struct {
+@@ -277,8 +277,23 @@ typedef struct {
  	uint8_t dstar_tx_eq;	// DSTAR_TX_EQ_*; was zero-filled reserved_fm_mdc (Normal)
  	uint8_t vfo_dmr_type[2];	// VFO_DMR_TYPE_*; older saves default to the legacy key type
  	int8_t digital_bass_db, digital_treble_db; // previously zero-filled padding
@@ -419,6 +419,8 @@ index 8075d25..9796c27 100644
 +#define SETTINGS_CAPSULE_RETIRED	0x06u	// bits 1-2: the retired big clock (an older save may hold them): unused
 +#define SETTINGS_CAPSULE_TX_RING	0x08u	// the transmit timer ring
 +#define SETTINGS_CAPSULE_RESTRICTED	0x10u	// Restricted Mode, with restricted_pin
++#define SETTINGS_CAPSULE_CH_NUMBER	0x20u	// Home shows the channel number (single and dual watch)
++#define SETTINGS_CAPSULE_POWER		0x40u	// Home shows the power level (single and dual watch)
 +
  // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size
  // needs are written, each with its own length, so settings_t grows by appending fields; the record's page field
@@ -459,7 +461,7 @@ index eb6bc7d..aaf03f9 100644
  #if CONFIG_STUB_ENTRY
  #if !CONFIG_DEBUGLINK
 diff --git a/core/ui/custom_ui.inc b/core/ui/custom_ui.inc
-index edd7495..0d7d492 100644
+index edd7495..127dc8e 100644
 --- a/core/ui/custom_ui.inc
 +++ b/core/ui/custom_ui.inc
 @@ -14,7 +14,7 @@
@@ -623,7 +625,7 @@ index edd7495..0d7d492 100644
  }
  
  // ---- Home -----------------------------------------------------------------------------------------------------
-@@ -623,15 +691,15 @@ static const char *cu_tx_word(const radio_view_t *v)
+@@ -623,15 +691,42 @@ static const char *cu_tx_word(const radio_view_t *v)
  #if CONFIG_DMR
  	if (v->ch.mode == RADIO_MODE_DMR) {
  		switch (v->dmr.state) {
@@ -642,10 +644,78 @@ index edd7495..0d7d492 100644
  #endif
 -	return v->roger ? "ENDING" : "ON AIR";
 +	return v->roger ? CU_ES("ENDING", "TERMINANDO") : CU_ES("ON AIR", "AL AIRE");
++}
++
++// Capsule Home options: "CH 12" (the codeplug channel number, as the CPS numbers it); the power level, "PWR M+" where
++// the board names its levels without a unit, "5W" where it gives watts
++static const char *cu_ch_number(uint16_t n, char *out, size_t cap)
++{
++	sbuf_t b;
++	sb_init(&b, out, cap);
++	if (n) {
++		sb_str(&b, CU_ES("CH ", "CA "));
++		sb_u32(&b, n, 1);
++	}
++	return out;
++}
++
++static const char *cu_power(uint8_t level, uint32_t tx_hz, char *out, size_t cap)
++{
++	const char *name = ui_power_name(level, tx_hz);
++	sbuf_t b;
++	sb_init(&b, out, cap);
++	if (name == NULL || !name[0])
++		return out;
++	size_t n = strlen(name);
++	if (name[n - 1] != 'W')
++		sb_str(&b, CU_ES("PWR ", "POT "));
++	sb_str(&b, name);
++	return out;
  }
  
  #if CONFIG_DUAL_WATCH
-@@ -712,7 +780,12 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
+@@ -659,6 +754,12 @@ static void cu_dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int
+ 		for (int k = 0; k < 8; k++)
+ 			gfx_hline(tgx + tw / 2 - k / 2, cy - 4 + k, 2 * (k / 2) + 1, tag_ink);
+ 	}
++	static char opt[16];
++	if (s->home_power && p->tx_hz) {	// Capsule: the power level at the foot of the tag ("H", "M+", "5W")
++		const char *pn = ui_power_name(p->power, p->tx_hz);
++		if (pn != NULL)
++			cu_text(L->tiny, tgx + tw / 2, tgy + tgh - L->tiny->h - 4, pn, tag_ink, CU_CENTER, tw - 2);
++	}
+ 
+ 	int tx0 = tgx + tw + 8, tw_max = x0 + bw - 8 - tx0;
+ 	static char buf[64], up[64];
+@@ -666,7 +767,15 @@ static void cu_dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int
+ 	// The zone, and the channel's mode at the right of the same line
+ 	const char *pm = p->am ? "AM" : ui_mode_name(p->mode);
+ 	int mw = cu_text(L->tiny, tx0 + tw_max, y + 10, pm, main, CU_RIGHT, tw_max / 3);
+-	cu_text(L->tiny, tx0 + (tw_max - mw - 8) / 2, y + 10, p->vfo ? "VFO" : p->zone, CU_TAN, CU_CENTER, tw_max - 2 * (mw + 8));
++	int zx = tx0 + (tw_max - mw - 8) / 2;
++	if (s->home_ch_number && !p->vfo && p->number) {	// Capsule: the channel number at the left
++		int cw = cu_text(L->tiny, tx0, y + 10, cu_ch_number(p->number, opt, sizeof opt), CU_ACC(CU_A_TEAL, CU_TAN), CU_LEFT,
++				 tw_max / 3);
++		if (cw > mw)
++			mw = cw;
++		zx = tx0 + tw_max / 2;
++	}
++	cu_text(L->tiny, zx, y + 10, p->vfo ? "VFO" : p->zone, CU_TAN, CU_CENTER, tw_max - 2 * (mw + 8));
+ 	// Name (a VFO shows its frequency, or the digits being typed)
+ 	dual_name(s, i, buf, sizeof buf);
+ 	cu_upper(up, sizeof up, buf);
+@@ -691,9 +800,9 @@ static void cu_dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int
+ 	uint32_t hz = tx ? radio_tx_frequency(v) : p->rx_hz;
+ 	sb_init(&b, buf, sizeof buf);
+ 	sb_freq(&b, hz);
++	int mx = x0 + bw - 8 - CU_METER_W;
+ 	cu_text(L->small, tx0, y + 92, buf, CU_TAN, CU_LEFT, tw_max - CU_METER_W - 8);
+ 	// The meter has its own place at the right and is always drawn
+-	int mx = x0 + bw - 8 - CU_METER_W;
+ 	if (tx)
+ 		cu_meter(mx, y + 87, 5, CU_TXC, CU_DIM);
+ 	else if (rx)
+@@ -712,7 +821,12 @@ static __attribute__((noinline)) bool cu_home_dual(const radio_view_t *v, const
  	cu_strip(v, s, v->state, NULL);
  	cu_dual_pane(v, s, 0, top, ph);
  	cu_dual_pane(v, s, 1, top + ph + CU_GAP, ph);
@@ -659,7 +729,7 @@ index edd7495..0d7d492 100644
  	ui_draw_banner(s);
  	return true;
  }
-@@ -764,10 +837,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
+@@ -764,10 +878,16 @@ static void cu_age(char *out, size_t cap, uint32_t ms, bool ago)
  	else if (sec >= 60u) { n = sec / 60u; unit = 'm'; }
  	sbuf_t b;
  	sb_init(&b, out, cap);
@@ -676,7 +746,7 @@ index edd7495..0d7d492 100644
  }
  
  // The rows under the main bubble: the last calls heard, newest first. Where the radio keeps no list (an air mode) the
-@@ -806,13 +885,26 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
+@@ -806,13 +926,26 @@ static void cu_heard(const radio_view_t *v, const ui_state_t *s, int y, int rows
  			cu_age(aged, sizeof aged, s->now_ms - r->ms, true);
  			// the age gives up its "AGO" before it runs into the talkgroup
  			const char *shown = col2 + cu_tw(f, mid) + 8 + cu_tw(f, aged) <= ax ? aged : age;
@@ -705,7 +775,7 @@ index edd7495..0d7d492 100644
  #if CONFIG_UI_KAWAII && (CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF || CONFIG_M17 || CONFIG_DSTAR)
  	int idx = classic_air_index(v);
  	if (idx >= 0) {
-@@ -858,6 +950,123 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
+@@ -858,6 +991,123 @@ static bool cu_single_ok(const radio_view_t *v, const ui_state_t *s)
  	return true;
  }
  
@@ -829,7 +899,7 @@ index edd7495..0d7d492 100644
  // The entry points are not inlined: merged into ui_draw_home, ui_draw_list and ui_draw_quick they grew those frames
  // and the UI task's stack check (tools/stack_check.py) came out 32 bytes over
  static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_state_t *s)
-@@ -942,6 +1151,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -942,6 +1192,14 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  			}
  		}
  		rx = receiving;
@@ -844,18 +914,30 @@ index edd7495..0d7d492 100644
  	}
  	(void)caller;
  
-@@ -954,8 +1171,8 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -954,8 +1212,20 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  	int mx = CU_STRIP_X_PAD, cx = w / 2, inner = mw - 24;
  	cu_bubble(mx, my, mw, mh, 10, CU_BOX);
  	{	// The zone, and the channel's mode at the right of the same line
 -		int mwid = cu_text(L->tiny, mx + mw - 12, my + 10, mode_word(v), CU_TAN, CU_RIGHT, inner / 3);
 -		cu_text(L->tiny, cx, my + 10, v->vfo ? "VFO" : s->home_no_zone ? "" : v->zone_name, CU_TAN, CU_CENTER,
 +		int mwid = cu_text(L->tiny, mx + mw - 12, my + 10, mode_word(v), CU_ACC(CU_A_ORANGE, CU_TAN), CU_RIGHT, inner / 3);
++		static char opt[16];
++		if (s->home_ch_number && !v->vfo && v->channel_number) {	// Capsule: the channel number at the left
++			int cw = cu_text(L->tiny, mx + 12, my + 10, cu_ch_number(v->channel_number, opt, sizeof opt),
++					 CU_ACC(CU_A_TEAL, CU_TAN), CU_LEFT, inner / 3);
++			if (cw > mwid)
++				mwid = cw;
++		}
++		if (s->home_power && !data) {	// Capsule: the power level at the bottom left, on the meter's line
++			uint32_t thz = radio_tx_frequency(v);
++			cu_text(L->tiny, mx + 12, my + mh - 13, cu_power(v->power, thz, opt, sizeof opt), tx ? CU_TXC :
++				CU_ACC(CU_A_ORANGE, CU_TAN), CU_LEFT, inner / 2 - CU_METER_W / 2 - 8);
++		}
 +		cu_text(L->tiny, cx, my + 10, v->vfo ? "VFO" : s->home_no_zone ? "" : v->zone_name, CU_ACC(CU_A_TEAL, CU_TAN), CU_CENTER,
  			inner - 2 * (mwid + 8));
  	}
  
-@@ -981,13 +1198,15 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -981,13 +1251,15 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  
  	int sq_y = my + mh - 16;
  	if (tx && !data) {
@@ -873,7 +955,7 @@ index edd7495..0d7d492 100644
  		cu_meter(cx - CU_METER_W / 2, sq_y, 5, CU_TXC, CU_DIM);
  	} else if (rx && call[0]) {
  		// A call: the caller large, then who, then the talkgroup
-@@ -1023,12 +1242,17 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
+@@ -1023,12 +1295,17 @@ static __attribute__((noinline)) bool cu_home(const radio_view_t *v, const ui_st
  	} else {
  		cu_text_px(40, cx, my + 48, up, rx ? CU_RXC : CU_TAN, CU_CENTER, inner);
  		cu_text(L->small, cx, my + 88, l1, CU_TAN, CU_CENTER, inner);
@@ -893,7 +975,7 @@ index edd7495..0d7d492 100644
  	ui_draw_banner(s);
  	return true;
  }
-@@ -1079,7 +1303,12 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+@@ -1079,7 +1356,12 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
  		static char label[56], val[48], text[64];
  		sbuf_t b;
  		sb_init(&b, text, sizeof text);
@@ -907,7 +989,7 @@ index edd7495..0d7d492 100644
  			sb_chr(&b, it.num);
  			sb_str(&b, "  ");
  		}
-@@ -1098,7 +1327,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+@@ -1098,7 +1380,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
  		if (val[0]) {
  			vw = cu_text_px(22, w - CU_STRIP_X_PAD - 14, y + rowh / 2, val, vfg, CU_RIGHT, avail / 2) + 10;
  		}
@@ -916,7 +998,7 @@ index edd7495..0d7d492 100644
  	}
  
  	const char *title = l->name != NULL ? l->name : l->prefix;
-@@ -1106,7 +1335,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
+@@ -1106,7 +1388,7 @@ static __attribute__((noinline)) bool cu_list(const radio_view_t *v, const ui_st
  	tt[0] = 0;
  	if (title != NULL)
  		cu_upper(tt, sizeof tt, title);
@@ -925,7 +1007,7 @@ index edd7495..0d7d492 100644
  	int cy = h - CU_BAR_H - CU_STRIP_Y + CU_BAR_H / 2;
  	if (first > 0)
  		for (int k = 0; k < 7; k++)
-@@ -1147,7 +1376,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
+@@ -1147,7 +1429,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
  		sb_chr(&b, ' ');
  		sb_str(&b, label + 1);
  		cu_upper(up, sizeof up, name);
@@ -934,7 +1016,7 @@ index edd7495..0d7d492 100644
  		if (edit) {
  			sb_init(&b, shown, sizeof shown);
  			sb_chr(&b, '<');
-@@ -1160,7 +1389,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
+@@ -1160,7 +1442,7 @@ static __attribute__((noinline)) bool cu_quick(const radio_view_t *v, const ui_s
  		cu_upper(vup, sizeof vup, shown);
  		cu_text_px(40, x + tw / 2, y + th - th * 2 / 5, vup, fg, CU_CENTER, tw - 2);
  	}
@@ -991,7 +1073,7 @@ index e22b688..5056274 100644
  #if CONFIG_UI_COLOR
  		ui_theme_set((uint8_t)ui_svc_setting_get(UI_SET_THEME));
 diff --git a/core/ui/ui_app.c b/core/ui/ui_app.c
-index d981fa7..4f68a67 100644
+index d981fa7..d4ce8d5 100644
 --- a/core/ui/ui_app.c
 +++ b/core/ui/ui_app.c
 @@ -18,6 +18,7 @@
@@ -1078,16 +1160,17 @@ index d981fa7..4f68a67 100644
  		return true;
  	case ACT_USER_1:
  	case ACT_USER_4:
-@@ -2755,7 +2776,7 @@ void ui_app_init(void)
+@@ -2755,7 +2776,8 @@ void ui_app_init(void)
  					  UI_SET_ALIAS_SHOW, UI_SET_PTT_LOCKED, UI_SET_HEAR_ALL_DEFAULT, UI_SET_MESSAGE_TONE,
  					  UI_SET_UPDOWN_HOME, UI_SET_LABEL_FIRST, UI_SET_LOW_BATTERY, UI_SET_AUTO_OFF_MIN, UI_SET_THEME, UI_SET_ACCENT,
  					  UI_SET_STRIP, UI_SET_VIBRATE, UI_SET_VOLUME, UI_SET_LANGUAGE,
 -					  UI_SET_KNOB_WHEN_LOCKED, UI_SET_HOME_ZONE,
 +					  UI_SET_KNOB_WHEN_LOCKED, UI_SET_HOME_ZONE, UI_SET_TX_RING, UI_SET_RESTRICTED,
++					  UI_SET_HOME_CH_NUMBER, UI_SET_HOME_POWER,
  #if CONFIG_SCAN
  					  UI_SET_SCAN_CHANNEL_NUMBER,
  #endif
-@@ -2763,7 +2784,7 @@ void ui_app_init(void)
+@@ -2763,7 +2785,7 @@ void ui_app_init(void)
  					  UI_SET_HOME_TEXT_COLOR,
  #endif
  #if CONFIG_UI_KAWAII
@@ -1096,16 +1179,18 @@ index d981fa7..4f68a67 100644
  #endif
  #if CONFIG_DUAL_WATCH
  					  UI_SET_DUAL_TALK_BACK, UI_SET_HOME_COMPACT_DUAL,
-@@ -2874,6 +2895,8 @@ void ui_apply_setting(uint8_t id, int32_t v)
+@@ -2874,6 +2896,10 @@ void ui_apply_setting(uint8_t id, int32_t v)
  	case UI_SET_HINTS: ui_st.hints = v != 0; break;
  	case UI_SET_LARGE_TEXT: ui_st.large_text = v != 0; break;
  	case UI_SET_HOME_ZONE: ui_st.home_no_zone = v == 0; break;
 +	case UI_SET_TX_RING: ui_st.tx_ring = v != 0; break;
++	case UI_SET_HOME_CH_NUMBER: ui_st.home_ch_number = v != 0; break;
++	case UI_SET_HOME_POWER: ui_st.home_power = v != 0; break;
 +	case UI_SET_RESTRICTED: ui_st.restricted = v != 0; break;
  #if CONFIG_SCAN
  	case UI_SET_SCAN_CHANNEL_NUMBER: ui_st.home_no_scan_number = v == 0; break;
  #endif
-@@ -2908,8 +2931,15 @@ void ui_apply_setting(uint8_t id, int32_t v)
+@@ -2908,8 +2934,15 @@ void ui_apply_setting(uint8_t id, int32_t v)
  		ui_svc_ptt_block(ui_st.locked && !ui_st.ptt_locked);
  		break;
  #if CONFIG_UI_KAWAII
@@ -1122,7 +1207,7 @@ index d981fa7..4f68a67 100644
  		break;
  	case UI_SET_HOME_NAME_FIRST:
  		ui_home_name_first_set(v != 0);
-@@ -2983,7 +3013,52 @@ static void call_back_key(void)
+@@ -2983,7 +3016,52 @@ static void call_back_key(void)
  #if CONFIG_STARTUP_PIN
  static bool injected_action;
  bool ui_key_is_injected(void) { return injected_action; }
@@ -1175,7 +1260,7 @@ index d981fa7..4f68a67 100644
  
  void ui_app_key(const input_event_t *ev)
  {
-@@ -3078,6 +3153,8 @@ void ui_app_key(const input_event_t *ev)
+@@ -3078,6 +3156,8 @@ void ui_app_key(const input_event_t *ev)
  		return;
  	}
  #endif
@@ -1184,7 +1269,7 @@ index d981fa7..4f68a67 100644
  	// Long BACK = Home from anywhere; long CONTEXT = the talk target picker (P3; as the keycap and the AnyTone radios)
  	if (ev->action == ACT_BACK && ev->gesture == GESTURE_LONG) {
  		ui_go_home();
-@@ -3144,7 +3221,7 @@ void ui_app_key(const input_event_t *ev)
+@@ -3144,7 +3224,7 @@ void ui_app_key(const input_event_t *ev)
  			ui_dual_key();
  			return;
  		case ACT_AB:
@@ -1193,7 +1278,7 @@ index d981fa7..4f68a67 100644
  				// Custom style: SK2 changes the mode (the VFO's; a stored channel has its own)
  				if (view->vfo)
  					vfo_mode_next();
-@@ -3232,7 +3309,8 @@ void ui_app_key(const input_event_t *ev)
+@@ -3232,7 +3312,8 @@ void ui_app_key(const input_event_t *ev)
  	// A banner up: CONTEXT opens what it is about (not while a VFO frequency is typed: # tunes it, as OK)
  	if (!typing && !ui_st.entry && !(sp == 0 && ui_st.scanning) &&
  	    ui_st.banner.kind != UI_BANNER_NONE && ev->action == ACT_CONTEXT && ev->gesture == GESTURE_PRESS &&
@@ -1203,7 +1288,7 @@ index d981fa7..4f68a67 100644
  		banner_open();
  		return;
  	}
-@@ -3398,6 +3476,381 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
+@@ -3398,6 +3479,381 @@ __attribute__((noinline)) static void knob_tick(const radio_view_t *v)
  }
  #endif
  
@@ -1585,7 +1670,7 @@ index d981fa7..4f68a67 100644
  bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  {
  	static uint32_t serial_seen;
-@@ -3420,6 +3873,13 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+@@ -3420,6 +3876,13 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  #endif
  	ui_svc_poll();
  	ui_svc_keys_poll();
@@ -1599,7 +1684,7 @@ index d981fa7..4f68a67 100644
  #if CONFIG_ZONE_EDIT
  	ui_svc_zone_poll();
  #endif
-@@ -3674,6 +4134,10 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
+@@ -3674,6 +4137,10 @@ bool ui_app_tick(const radio_view_t *v, uint32_t now_ms)
  			if ((ui_svc_features() & UI_FEAT_GPS) && ui_svc_setting_get(UI_SET_GPS) != 0)
  				ui_st.gps_status = ui_svc_position(&pos) && pos.fix ? UI_GPS_FIX : UI_GPS_SEARCHING;
  		}
@@ -1636,7 +1721,7 @@ index 7c74eec..e7cb110 100644
          sb_str(&b, "T");
          if (ch.tx_tone.type == TONE_NONE) sb_chr(&b, '-'); else sb_tone(&b, &ch.tx_tone);
 diff --git a/core/ui/ui_menus.c b/core/ui/ui_menus.c
-index d057f4b..0515d2d 100644
+index d057f4b..31d41ee 100644
 --- a/core/ui/ui_menus.c
 +++ b/core/ui/ui_menus.c
 @@ -112,14 +112,16 @@ void item_num_set(ui_item_t *it, uint16_t n)
@@ -2996,7 +3081,7 @@ index d057f4b..0515d2d 100644
  #endif
  static const int16_t v_theme[] = { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT,
  	UI_THEME_BLACK_ORANGE };
-@@ -9392,6 +10460,14 @@ static const set_item_t s_display[] = {
+@@ -9392,6 +10460,18 @@ static const set_item_t s_display[] = {
  #if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	LIST(TRN(SET_LABEL_VISUAL_STYLE, "Visual style"), "classic theme pink centered home estilo", UI_SET_CLASSIC_STYLE,
  		v_style, n_style),
@@ -3007,11 +3092,15 @@ index d057f4b..0515d2d 100644
 +#endif
 +	TOGGLE(TRN(SET_LABEL_SIGNAL_REPORT, "Signal report"), "strength rssi s-meter after call", UI_SET_SIGNAL_REPORT),
 +	TOGGLE(TRN(SET_LABEL_TX_RING, "Transmit timer ring"), "tx time-out countdown timer", UI_SET_TX_RING),
++	TOGGLE(TRN(SET_LABEL_HOME_CH_NUMBER, "Channel number on Home"), "channel number single dual watch",
++		UI_SET_HOME_CH_NUMBER),
++	TOGGLE(TRN(SET_LABEL_HOME_POWER, "Power level on Home"), "power output level watts high low single dual watch",
++		UI_SET_HOME_POWER),
 +#if CONFIG_UI_COLOR && CONFIG_UI_KAWAII
  	TOGGLE(TRN(SET_LABEL_LARGE_CHANNEL_NAME, "Large channel name"), "Home Pink frequency name", UI_SET_HOME_NAME_FIRST),
  #endif
  	LIST(TRN(SET_LABEL_STATUS_LEDS, "Status LEDs"), "light amber blink scan", UI_SET_RADIO_LED_MODE, v_led_mode, n_led_mode),
-@@ -9592,6 +10668,7 @@ static const set_item_t s_keys[] = {
+@@ -9592,6 +10672,7 @@ static const set_item_t s_keys[] = {
  };
  static const set_item_t s_my_radio[] = {
  	ACTION(TRN(SET_ROW_DMR_ID_NAME_SPLASH, "DMR ID, name, splash"), "callsign boot inicio arranque", SA_MY_RADIO),
@@ -3019,7 +3108,7 @@ index d057f4b..0515d2d 100644
  #if CONFIG_STARTUP_PIN
  	ACTION(TRN(PIN_MENU_CHANGE, "Set or change startup PIN"), "password security", SA_PIN_CHANGE),
  	ACTION(TRN(PIN_MENU_REMOVE, "Remove startup PIN"), "password security", SA_PIN_REMOVE),
-@@ -10226,6 +11303,14 @@ static void group_select(uint16_t i, bool hold)
+@@ -10226,6 +11307,14 @@ static void group_select(uint16_t i, bool hold)
  		case SA_DIAG: ui_push(SCR_DIAG, 0); break;
  #endif
  		case SA_FIRMWARE: ui_push(SCR_ABOUT, 0); break;
@@ -3034,7 +3123,7 @@ index d057f4b..0515d2d 100644
  		case SA_CODEPLUG: ui_push(SCR_INFO, INFO_CODEPLUG); break;
  		case SA_MY_RADIO: ui_push(SCR_DMR_ID, 0); break;
  #if CONFIG_DSTAR && CONFIG_CHANNEL_EDIT
-@@ -10243,6 +11328,7 @@ static void group_select(uint16_t i, bool hold)
+@@ -10243,6 +11332,7 @@ static void group_select(uint16_t i, bool hold)
  		case SA_PIN_CPS_SETUP: ui_pin_menu(UI_PIN_PROGRAMMING_SETUP); break;
  		case SA_PIN_CPS_ACCESS: ui_pin_menu(UI_PIN_PROGRAMMING_ACCESS); break;
  #endif
@@ -3042,7 +3131,7 @@ index d057f4b..0515d2d 100644
  		case SA_RESET: ui_push(SCR_CONFIRM, 0); break;
  		case SA_LANGUAGE: ui_push(SCR_LANGUAGE, 0); break;
  #if CONFIG_DMR_PRIVACY && CONFIG_CHANNEL_EDIT
-@@ -11040,9 +12126,17 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
+@@ -11040,9 +12130,17 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
  	[SCR_DMR_DIAL] = &ui_dmr_dial_screen,
  #endif
  	[SCR_ACTIONS] = &actions_screen, [SCR_CONTACTS] = &contacts_screen,
@@ -3408,7 +3497,7 @@ index 8185181..6b092a6 100644
      }
      int sz = row_h - 2;
 diff --git a/core/ui/ui_screens.h b/core/ui/ui_screens.h
-index 38086d4..334705a 100644
+index 38086d4..7932363 100644
 --- a/core/ui/ui_screens.h
 +++ b/core/ui/ui_screens.h
 @@ -41,6 +41,7 @@ typedef enum {
@@ -3419,16 +3508,17 @@ index 38086d4..334705a 100644
  } ui_banner_kind_t;
  
  typedef struct {
-@@ -140,6 +141,8 @@ typedef struct {
+@@ -140,6 +141,9 @@ typedef struct {
  	bool hints;		// the hint row is shown (Settings > Display)
  	bool large_text;	// Home shows only the channel and the talk target (Settings > Display)
  	bool home_no_zone, home_compact_dual;
 +	bool tx_ring, restricted;
++	bool home_ch_number, home_power;	// Capsule: Home shows the channel number; the power level
 +	bool scope_back;	// Capsule: the band scope tuned the VFO to a signal: Back on Home goes back to the scope	// Capsule: the transmit timer ring; Restricted Mode (Favorites and volume only)
  	bool home_no_scan_number;
  	uint8_t home_text_color;
  	uint8_t gps_status;	// UI_GPS_*
-@@ -224,6 +227,9 @@ extern ui_colors_t ui_col;
+@@ -224,6 +228,9 @@ extern ui_colors_t ui_col;
  enum { UI_THEME_DARK, UI_THEME_LIGHT, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT, UI_THEME_BLACK_ORANGE, UI_THEME_COUNT };
  void ui_theme_set(uint8_t theme);
  uint8_t ui_theme_get(void);
@@ -3438,7 +3528,7 @@ index 38086d4..334705a 100644
  #if CONFIG_UI_KAWAII
  bool ui_style_available(void);
  void ui_visual_style_set(uint8_t style);
-@@ -245,6 +251,22 @@ extern uint32_t ui_strip_draws;
+@@ -245,6 +252,22 @@ extern uint32_t ui_strip_draws;
  extern uint32_t ui_hint_draws;
  int ui_draw_top(const radio_view_t *v, const ui_state_t *s, const char *prefix, const char *name);
  void ui_draw_title(const font_t *f, int x, int y, int max_w, const char *prefix, const char *name, color_t c);
@@ -3462,7 +3552,7 @@ index 38086d4..334705a 100644
  #if CONFIG_UI_KAWAII
  void ui_custom_cells(bool on);	// Custom styles: the stock-layout pages draw in the style's font
 diff --git a/core/ui/ui_svc.h b/core/ui/ui_svc.h
-index 5cb4d6b..eae5c15 100644
+index 5cb4d6b..dd05b41 100644
 --- a/core/ui/ui_svc.h
 +++ b/core/ui/ui_svc.h
 @@ -254,6 +254,7 @@ typedef struct {
@@ -3485,7 +3575,7 @@ index 5cb4d6b..eae5c15 100644
  bool ui_svc_radio_check(uint32_t id);
  bool ui_svc_request_position(uint32_t id);
  bool ui_svc_call_alert(uint32_t id);
-@@ -513,12 +519,23 @@ typedef enum {
+@@ -513,12 +519,25 @@ typedef enum {
  	UI_SET_DIGITAL_BASS, UI_SET_DIGITAL_TREBLE,
  	UI_SET_DSTAR_TX_EQ,
  	UI_SET_POS_YSF_CALLS,
@@ -3494,6 +3584,8 @@ index 5cb4d6b..eae5c15 100644
 +	UI_SET_ZONE_STYLE,	// Capsule: the zone in use's own Visual style, 0 none (the saved one), n: UI_STYLE_* n - 1
 +	UI_SET_TX_RING,		// Capsule: 1 the transmit timer ring around the TX bubble (0 off, the default)
 +	UI_SET_RESTRICTED,	// Capsule Restricted Mode: 1 on (read only: ui_svc_restricted_on / _off set it, with the PIN)
++	UI_SET_HOME_CH_NUMBER,	// Capsule: 1 Home shows the channel number, single and dual watch (0 off, the default)
++	UI_SET_HOME_POWER,	// Capsule: 1 Home shows the power level, single and dual watch (0 off, the default)
  	UI_SET_COUNT
  } ui_setting_t;
  
@@ -3509,7 +3601,7 @@ index 5cb4d6b..eae5c15 100644
  
  // UI_SET_ACCENT values: the theme's own highlight (blue), or one of seven. Color displays only
  enum {
-@@ -610,5 +627,37 @@ void ui_svc_keys_poll(void);
+@@ -610,5 +629,37 @@ void ui_svc_keys_poll(void);
  uint8_t ui_svc_home_key(uint8_t action, uint8_t gesture, bool home);
  // Settings > Keys: value may go in the setting id's slot (a home key's role can't hold Monitor or Tone burst)
  bool ui_svc_key_offered(uint8_t id, int32_t value);
@@ -3870,7 +3962,7 @@ index eb05ff5..ffecb83 100644
  
  static uint32_t check_sent_ms;
 diff --git a/core/ui/ui_svc_storage.c b/core/ui/ui_svc_storage.c
-index 2db1d81..fba429f 100644
+index 2db1d81..7030a61 100644
 --- a/core/ui/ui_svc_storage.c
 +++ b/core/ui/ui_svc_storage.c
 @@ -24,6 +24,7 @@
@@ -3881,7 +3973,7 @@ index 2db1d81..fba429f 100644
  #if CONFIG_MONITOR_SCAN
  #include "radio/auto_channels.h"
  #endif
-@@ -324,7 +325,21 @@ int32_t ui_svc_setting_get(uint8_t id)
+@@ -324,7 +325,27 @@ int32_t ui_svc_setting_get(uint8_t id)
  	case UI_SET_HOME_NAME_FIRST:
  		settings_read(&st);
  		return st.home_name_first == 1;
@@ -3900,10 +3992,16 @@ index 2db1d81..fba429f 100644
 +	case UI_SET_RESTRICTED:
 +		settings_read(&st);
 +		return (st.capsule_flags & SETTINGS_CAPSULE_RESTRICTED) != 0;
++	case UI_SET_HOME_CH_NUMBER:
++		settings_read(&st);
++		return (st.capsule_flags & SETTINGS_CAPSULE_CH_NUMBER) != 0;
++	case UI_SET_HOME_POWER:
++		settings_read(&st);
++		return (st.capsule_flags & SETTINGS_CAPSULE_POWER) != 0;
  	case UI_SET_HOME_ZONE:
  	case UI_SET_HOME_COMPACT_DUAL:
  		settings_read(&st);
-@@ -594,6 +609,11 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+@@ -594,6 +615,11 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
  		st->home_name_first = value != 0;
  		settings_end(hal_millis());
  		return true;
@@ -3915,10 +4013,18 @@ index 2db1d81..fba429f 100644
  #endif
  	case UI_SET_HOME_ZONE:
  	case UI_SET_HOME_COMPACT_DUAL: {
-@@ -604,6 +624,21 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
+@@ -604,6 +630,29 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
  		settings_end(hal_millis());
  		return true;
  	}
++	case UI_SET_HOME_CH_NUMBER:
++	case UI_SET_HOME_POWER: {
++		uint8_t bit = id == UI_SET_HOME_POWER ? SETTINGS_CAPSULE_POWER : SETTINGS_CAPSULE_CH_NUMBER;
++		st = settings_begin();
++		st->capsule_flags = (uint8_t)(value != 0 ? st->capsule_flags | bit : st->capsule_flags & ~bit);
++		settings_end(hal_millis());
++		return true;
++	}
 +	case UI_SET_TX_RING:
 +		st = settings_begin();
 +		st->capsule_flags = (uint8_t)(value != 0 ? st->capsule_flags | SETTINGS_CAPSULE_TX_RING :
@@ -3937,7 +4043,7 @@ index 2db1d81..fba429f 100644
  	case UI_SET_SCAN_CHANNEL_NUMBER:
  		st = settings_begin();
  		st->home_flags = (uint8_t)(value != 0 ? st->home_flags & ~SETTINGS_HOME_NO_SCAN_NUMBER :
-@@ -2138,3 +2173,288 @@ static bool key_set(uint8_t id, int32_t value)
+@@ -2138,3 +2187,288 @@ static bool key_set(uint8_t id, int32_t value)
  	return true;
  }
  #endif
@@ -4276,7 +4382,7 @@ index d6b5181..f0c03a1 100644
  	uint32_t end = 0;
  	for (unsigned i = 0; i < sizeof(ends) / sizeof(ends[0]); i++) {
 diff --git a/tests/host/sim/ui_sim.c b/tests/host/sim/ui_sim.c
-index 53c1053..d7ed1df 100644
+index 53c1053..777fcba 100644
 --- a/tests/host/sim/ui_sim.c
 +++ b/tests/host/sim/ui_sim.c
 @@ -773,8 +773,112 @@ bool radio_req_dmr_replay(radio_dmr_replay_cmd_t cmd)
@@ -4532,10 +4638,17 @@ index 53c1053..d7ed1df 100644
  	emergency_on = false;
  	sim_foreign = sim_held = false;
  	disp.width = g->w;
-@@ -3830,6 +4019,13 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -3830,6 +4019,20 @@ static bool run_token(char *t, char *err, size_t len)
  		advance(200);
  		return true;
  	}
++	if (strcmp(t, "chnum") == 0 || strcmp(t, "pwr") == 0) {	// Capsule: Home's channel number / power level on
++		uint8_t id = t[0] == 'c' ? UI_SET_HOME_CH_NUMBER : UI_SET_HOME_POWER;
++		ui_svc_setting_set(id, 1);
++		ui_apply_setting(id, 1);
++		changed();
++		return true;
++	}
 +	if (strcmp(t, "txring") == 0) {	// Capsule: the transmit timer ring on, with a time-out (s, default 180)
 +		ui_svc_setting_set(UI_SET_TX_RING, 1);
 +		ui_apply_setting(UI_SET_TX_RING, 1);
@@ -4546,7 +4659,7 @@ index 53c1053..d7ed1df 100644
  	if (strcmp(t, "wait") == 0) {
  		advance(arg != NULL ? (uint32_t)atoi(arg) : 1000u);
  		return true;
-@@ -4289,12 +4485,15 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4289,12 +4492,15 @@ static bool run_token(char *t, char *err, size_t len)
  	}
  	if (strcmp(t, "splash") == 0) {		// the boot screen (last in a script: nothing redraws over it)
  		if (arg != NULL && strcmp(arg, "loader") == 0) {	// the stub entry's (stub_entry.c show_banner)
@@ -4564,7 +4677,7 @@ index 53c1053..d7ed1df 100644
  		return true;
  	}
  	if (strcmp(t, "offfailed") == 0) {	// the housekeeping task couldn't switch off (the knob holds the supply)
-@@ -4366,6 +4565,15 @@ static bool run_token(char *t, char *err, size_t len)
+@@ -4366,6 +4572,15 @@ static bool run_token(char *t, char *err, size_t len)
  		advance(200);
  		return true;
  	}

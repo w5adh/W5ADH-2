@@ -1370,6 +1370,9 @@ static void draw_place(const radio_view_t *v, const ui_state_t *s)
 				if (b.p[-1] == '0') { b.p[-1] = 0; b.p--; }
 			}
 			sb_chr(&b, 'k');
+		} else if (s->home_ch_number && v->channel_number) {	// Capsule: the channel number for the place in the zone
+			sb_str(&b, TR(HOME_CH_PREFIX, "CH "));
+			sb_u32(&b, v->channel_number, 1);
 		} else if (v->zone_size) {
 			sb_u32(&b, v->zone_pos + 1u, 1);
 			sb_chr(&b, '/');
@@ -3252,6 +3255,9 @@ static void dual_name(const ui_state_t *s, int i, char *buf, size_t len)
 
 // The largest font up to the layout's name font in which pane i's name fits whole next to its number and the
 // widest pill (PTT)
+// The channel number before the name: the stock look always, Bubble with Capsule's Channel number on Home
+static bool dual_num_shown(const ui_state_t *s) { return !ui_bubble() || s->home_ch_number; }
+
 static const font_t *dual_name_font(const ui_state_t *s, int i, const font_t *nf)
 {
 	const ui_layout_t *L = &ui_layout;
@@ -3268,7 +3274,7 @@ static const font_t *dual_name_font(const ui_state_t *s, int i, const font_t *nf
 		if (f->h > nf->h)
 			continue;
 		const font_t *mf = dual_num_font(f);
-		int need = gfx_text_width(f, buf) + (p->vfo || ui_bubble() ? 0 : gfx_text_width(mf, num) + mf->w / 2);
+		int need = gfx_text_width(f, buf) + (p->vfo || !dual_num_shown(s) ? 0 : gfx_text_width(mf, num) + mf->w / 2);
 		if (need <= room || f == L->small)
 			return f;
 	}
@@ -3385,7 +3391,7 @@ static void dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int y, 
 	if ((tx || sel) && ft->detail != NULL) {
 		dual_name(s, i, buf, sizeof buf);
 		int need = gfx_text_width(f, buf);
-		if (!p->vfo && !ui_bubble()) {
+		if (!p->vfo && dual_num_shown(s)) {
 			sb_init(&b, fit, sizeof fit);
 			sb_u32(&b, p->number, 1);
 			need += gfx_text_width(dual_num_font(f), fit) + dual_num_font(f)->w / 2;
@@ -3406,7 +3412,7 @@ static void dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int y, 
 	// frequency
 	int base = y1 + nf->ascent;
 	int x = x0;
-	if (!p->vfo && !ui_bubble()) {	// Bubble names the channel alone
+	if (!p->vfo && dual_num_shown(s)) {	// Bubble names the channel alone, unless Channel number on Home
 		char num[8];
 		sbuf_t nb;
 		sb_init(&nb, num, sizeof num);
@@ -3482,6 +3488,11 @@ static void dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int y, 
 		sb_age_long(&rb, ago);
 		sb_str(&rb, TEXT_ALT_CLOSE);
 		rc = ui_col.warn;
+	}
+	if (s->home_power && p->tx_hz && !rx && !busy) {	// Capsule: the power level at the right of row 2
+		sb_init(&rb, right, sizeof right);
+		sb_str(&rb, ui_power_name(p->power, p->tx_hz));
+		rc = tx ? ui_col.tx : ui_col.warn;
 	}
 	if (busy) {
 		sb_init(&rb, right, sizeof right);

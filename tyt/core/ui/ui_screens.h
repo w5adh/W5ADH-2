@@ -57,6 +57,8 @@ typedef struct {
 	uint8_t mode;		// radio_mode_t
 	bool am;		// an FM channel (or the VFO) received in AM: the air band (radio_am_channel)
 	uint32_t rx_hz;
+	uint32_t tx_hz;		// Capsule: 0 when transmit is prohibited
+	uint8_t power;		// Capsule: the pane's board power level (Power level on Home)
 	char name[CODEPLUG_NAME_LEN + 1];
 	char zone[CODEPLUG_NAME_LEN + 1];	// the zone's name, "VFO" for the VFO
 	char target[32];	// what PTT talks to here on DMR: "TG 3100 USA" ("" on FM: Home shows the frequency)
@@ -115,6 +117,7 @@ typedef struct {
 	uint8_t gps;		// UI_GPS_*: the status strip's GPS icon
 	bool hints;		// the hint row is shown (Settings > Display)
 	bool tx_ring, restricted;	// Capsule: the transmit timer ring; Restricted Mode (Favorites and volume only)
+	bool home_ch_number, home_power;	// Capsule: Home shows the channel number; the power level
 	bool large_text;	// Home shows only the channel and the talk target (Settings > Display)
 	bool privacy;		// the next DMR transmission is encrypted
 	bool hear_all;		// hear all latched (quick tile 5 on DMR); follows the radio view where the radio has it
