@@ -427,10 +427,12 @@ def prepare(tree, dstar=False):
 	# Logbook (hub 3: every digital call heard since power-on, all modes, and the busiest talkgroups), zone styles and
 	# the big clock (Settings > Display)
 	run('git', 'apply', '--binary', PATCH_DIR / 'capsule-features.patch', cwd=tree)
+	# Capsule test build: the HUD visual style (Settings > Display > Visual style > HUD), the Capsule+ look in Michroma
+	run('git', 'apply', '--binary', PATCH_DIR / 'hud-style.patch', cwd=tree)
 	# the Capsule release number for the startup screen (CAPSULE_VERSION, set by .github/workflows/capsule.yml)
 	capsule = os.environ.get('CAPSULE_VERSION', '')
 	if capsule:
-		if not re.fullmatch(r'[0-9]+\.[0-9]+(\.[0-9]+)?', capsule):
+		if not re.fullmatch(r'[0-9]+\.[0-9]+(\.[0-9]+)?(-[a-z]+)?', capsule):
 			sys.exit('CAPSULE_VERSION=%s is not a release number like 2.0 or 2.1.1' % capsule)
 		(tree / 'core/ui/capsule_version.h').write_text(
 			(tree / 'core/ui/capsule_version.h').read_text().replace('#define CAPSULE_VERSION ""',

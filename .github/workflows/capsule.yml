@@ -49,7 +49,7 @@ jobs:
           # tag moved here (only when the owner asks for it; the file is removed again once that release is done)
           REPLACE=$(tr -d ' \r\n' < capsule-replace.txt 2>/dev/null || true)
           if [ -n "$REPLACE" ] && gh release view "Capsule_v$REPLACE" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "$REPLACE" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' || { echo "not a release number: $REPLACE"; exit 1; }
+            echo "$REPLACE" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?(-[a-z]+)?$' || { echo "not a release number: $REPLACE"; exit 1; }
             echo "Capsule_v$REPLACE, rebuilt in place"
             echo "version=$REPLACE" >> "$GITHUB_OUTPUT"
             echo "replace=true" >> "$GITHUB_OUTPUT"
@@ -65,7 +65,7 @@ jobs:
               sed -n "s/^Capsule_v$MAJOR\.\([0-9][0-9]*\)$/\1/p" | sort -n | tail -1)
             V="$MAJOR.$(( ${LAST:--1} + 1 ))"
           fi
-          echo "$V" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' || { echo "not a release number: $V"; exit 1; }
+          echo "$V" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?(-[a-z]+)?$' || { echo "not a release number: $V"; exit 1; }
           if gh release view "Capsule_v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Capsule_v$V already exists"; exit 1
           fi
