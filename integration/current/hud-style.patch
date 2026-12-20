@@ -1371,7 +1371,7 @@ index 0000000..74e09f9
 +#define CU_MICHROMA_COUNT (int)(sizeof cu_michroma / sizeof cu_michroma[0])
 diff --git a/core/ui/hud_ui.inc b/core/ui/hud_ui.inc
 new file mode 100644
-index 0000000..d6a2628
+index 0000000..16b67c3
 --- /dev/null
 +++ b/core/ui/hud_ui.inc
 @@ -0,0 +1,517 @@
@@ -1800,7 +1800,7 @@ index 0000000..d6a2628
 +	else if (s->scope_back)
 +		cu_bar(s, CU_ES("MENU", "MEN\xDA"), CU_ES("TO SCOPE", "ANALIZADOR"), CU_ES("BACK", "ATR\xC1S"));
 +	else
-+		cu_bar(s, live ? "LOG" : CU_ES("MENU", "MEN\xDA"), "", "A/B");
++		cu_bar(s, CU_ES("MENU", "MEN\xDA"), "", "A/B");
 +	ui_draw_banner(s);
 +	return true;
 +}
